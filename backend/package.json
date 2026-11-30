@@ -1,20 +1,17 @@
 {
-  "name": "backend",
-  "version": "1.0.0",
+  "name": "betburger-api-test-backend",
+  "version": "0.1.0",
+  "private": true,
   "type": "module",
-  "main": "src/server.js",
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
-    "dev": "node --watch src/server.js",
-    "start": "node src/server.js",
-    "migrate": "node src/db/migrate.js"
+    "start": "node --disable-warning=ExperimentalWarning --env-file-if-exists=../.env src/server.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
+    "update-entities": "node scripts/update-entities.mjs"
   },
   "dependencies": {
-    "cors": "^2.8.5",
-    "dotenv": "^16.6.1",
-    "express": "^4.21.2",
-    "pg": "^8.16.3",
-    "bcryptjs": "^2.4.3",
-    "jsonwebtoken": "^9.0.2",
-    "ws": "^8.18.3"
+    "express": "^5.1.0"
   }
 }

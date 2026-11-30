@@ -1,0 +1,126 @@
+import { useState } from 'react';
+import { api } from '../api.js';
+import { ago, bytes, duration, int, utc } from '../format.js';
+
+const TOKEN_TEXT = {
+  missing: 'No token',
+  unknown: 'Not used yet',
+  ok: 'Accepted',
+  invalid: 'Rejected (401)',
+  payment_required: 'Payment required (402)',
+};
+
+function TokenForm({ status, refresh }) {
+  const [token, setToken] = useState('');
+  const [msg, setMsg] = useState(null);
+  const save = async e => {
+    e.preventDefault();
+    try {
+      await api.setToken(token);
+      setToken('');
+      setMsg('Saved.');
+      refresh();
+    } catch (err) {
+      setMsg(err.message);
+    }
+  };
+  return (
+    <form onSubmit={save} className="row">
+      <input type="password" autoComplete="off" placeholder="Paste API token from BetBurger → My Account → API" value={token}
+        onChange={e => setToken(e.target.value)} />
+      <button type="submit" disabled={!token.trim()}>Save token</button>
+      <span className="muted">
+        Current: {status.tokenHint ?? 'none'} · {TOKEN_TEXT[status.tokenStatus] ?? status.tokenStatus}
+        {msg && ` · ${msg}`}
+      </span>
+    </form>
+  );
+}
+
+export default function Status({ status, refresh }) {
+  if (!status) return <p className="muted">Loading…</p>;
+  const { budget } = status;
+  const toggle = async () => {
+    await api.setRunning(!status.running);
+    refresh();
+  };
+  return (
+    <>
+      <section className="card">
+        <h2>Control</h2>
+        <div className="row">
+          <button className={status.running ? 'danger' : 'primary'} onClick={toggle}>
+            {status.running ? 'Stop polling' : 'Start polling'}
+          </button>
+          <span className="muted">Server time {utc(status.serverTime)} · clock NTP-synchronised: {status.clock?.ntpSynchronized ?? 'unknown'}</span>
+        </div>
+        <TokenForm status={status} refresh={refresh} />
+        <p className="muted small">
+          BetBurger issues a new token with every session, and logging in on the website from another device can end this one.
+          If requests start failing with 401, paste the new token here.
+        </p>
+      </section>
+
+      <section className="card">
+        <h2>Request budget</h2>
+        <div className="kpis">
+          <div><b>{int(budget.requestsLastHour)}</b> / {int(budget.maxRequestsPerHour)}<span>requests in the last hour</span></div>
+          <div><b>{int(budget.resultsLastMinute)}</b> / {int(budget.maxResultsPerMinute)}<span>results in the last minute</span></div>
+          <div><b>{duration(budget.minGapMs)}</b><span>minimum gap between requests</span></div>
+          <div><b>{int(budget.plannedPerHour)}</b><span>requests/hour the intervals ask for</span></div>
+        </div>
+        <p className="muted small">
+          BetBurger's terms (2.13) allow 800 requests/hour on a Prematch plan and 2,000 on a Live plan; going over can block the account
+          with no refund. Their API page says up to 1,800 results per minute. The tool never goes over the limits set in Settings.
+        </p>
+      </section>
+
+      <section className="card">
+        <h2>Feeds</h2>
+        <table>
+          <thead>
+            <tr><th>Feed</th><th>On</th><th>Filter IDs</th><th>Last search</th><th>Result</th><th>Received / BetBurger total</th><th>Complete</th><th>Next in</th></tr>
+          </thead>
+          <tbody>
+            {status.feeds.map(f => {
+              const s = f.state ?? {};
+              return (
+                <tr key={f.id}>
+                  <td>{f.label}</td>
+                  <td>{f.enabled ? 'yes' : 'no'}</td>
+                  <td>{f.filterIds.join(', ') || '–'}</td>
+                  <td>{s.lastCycleMs ? ago(s.lastCycleMs, status.serverTime) : '–'}</td>
+                  <td className={s.lastStatus === 'error' ? 'bad-text' : ''}>
+                    {s.lastStatus === 'error' ? s.lastError : s.lastStatus ? `OK (${s.lastRequests} request${s.lastRequests === 1 ? '' : 's'})` : '–'}
+                  </td>
+                  <td>{s.lastUnique ?? '–'}{s.lastTotalByFilter != null ? ` / ${s.lastTotalByFilter}` : ''}</td>
+                  <td>
+                    {s.lastComplete == null || s.lastStatus === 'error' ? '–' : s.lastComplete ? 'yes' : <span className="warn-text">no, more existed</span>}
+                  </td>
+                  <td>{f.enabled ? duration(s.nextDueInMs) : '–'}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </section>
+
+      <section className="card">
+        <h2>Data</h2>
+        <p>
+          {int(status.db.polls)} requests · {int(status.db.opportunities)} opportunities · {int(status.db.spotChecks)} spot checks ·
+          database {bytes(status.db.bytes)} · first request {utc(status.db.firstPollMs)}
+        </p>
+      </section>
+
+      <section className="card">
+        <h2>Recent events</h2>
+        <ul className="events">
+          {status.events.map((e, i) => (
+            <li key={i} className={e.level}><span className="muted">{utc(e.atMs)}</span> {e.message}</li>
+          ))}
+        </ul>
+      </section>
+    </>
+  );
+}

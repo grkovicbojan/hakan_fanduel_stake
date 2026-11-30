@@ -1,17 +1,12 @@
 node_modules/
-dist/
-build/
-.env
-*.log
-coverage/
+frontend/dist/
 backend/data/
-backend/logs/
-frontend/.vite/
+*.log
 
-# Generated from .env by scripts/sync-extension-config.mjs — carries EXTENSION_API_KEY.
-extension/config.js
-
-# Catch-all for every .env variant: backups, timestamped copies and
-# per-environment files. A narrow pattern missed .env.bak-<stamp> once.
-.env*
+# Secrets: every .env variant except the example.
+.env
+.env.*
 !.env.example
+
+# Local files moved aside when the old SportBet code was removed (not in git).
+.local-backup-*/

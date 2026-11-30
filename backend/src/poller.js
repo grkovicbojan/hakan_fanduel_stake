@@ -1,0 +1,276 @@
+// Repeats each enabled feed's BetBurger search, one request at a time, inside
+// the request budget, and records everything the test report needs.
+//
+// Completeness: a response is "full" when it holds a whole page (per_page
+// results) or when BetBurger's totalByFilter says more exist. Then the
+// poller asks again with excluded_bets[] set to what it already has (there is
+// no page parameter in the API). A cycle is "complete" when the last page was
+// not full; only then can items missing from it be marked as gone.
+import zlib from 'node:zlib';
+import { Budget } from './budget.js';
+import { KINDS, feedLabel, mergeFeeds, validateBudget, validateFeeds } from './feeds.js';
+import { normalize } from './normalize.js';
+import { sleep } from './util.js';
+
+const BLOCKING = new Set(['missing', 'invalid', 'payment_required']);
+
+export class Poller {
+  constructor({ store, config, fetchImpl = globalThis.fetch, now = () => Date.now(), tickMs = 200 }) {
+    this.store = store;
+    this.config = config;
+    this.fetchImpl = fetchImpl;
+    this.now = now;
+    this.tickMs = tickMs;
+    this.feeds = mergeFeeds(store.getSetting('feeds', null));
+    this.limits = { ...config.defaults, ...store.getSetting('budget', {}) };
+    this.budget = new Budget(this.limits);
+    const t = now();
+    this.budget.seed(store.recentRequestTimes(t - 3_600_000), store.recentResults(t - 60_000));
+    this.token = store.getSetting('token', '') || config.initialToken || '';
+    this.tokenStatus = this.token ? 'unknown' : 'missing';
+    this.running = Boolean(store.getSetting('running', false));
+    this.pausedUntil = 0;
+    this.backoffMs = 60_000;
+    this.state = Object.fromEntries(this.feeds.map(f => [f.id, { nextDueMs: 0 }]));
+    this.busy = null;
+    this.timer = null;
+    this.closed = false;
+    this.lastPruneMs = 0;
+  }
+
+  start() {
+    if (this.timer) return;
+    this.timer = setInterval(() => this.tick(), this.tickMs);
+  }
+
+  async shutdown() {
+    this.closed = true;
+    clearInterval(this.timer);
+    this.timer = null;
+    await this.busy;
+  }
+
+  blocked() {
+    return BLOCKING.has(this.tokenStatus);
+  }
+
+  setRunning(running) {
+    this.running = Boolean(running);
+    this.store.setSetting('running', this.running);
+    this.store.log('info', this.running ? 'Polling started' : 'Polling stopped', this.now());
+  }
+
+  setToken(token) {
+    this.token = String(token ?? '').trim();
+    this.tokenStatus = this.token ? 'unknown' : 'missing';
+    this.store.setSetting('token', this.token);
+    this.store.log('info', this.token ? 'API token updated' : 'API token removed', this.now());
+  }
+
+  setFeeds(input) {
+    this.feeds = validateFeeds(input);
+    this.store.setSetting('feeds', this.feeds);
+    for (const f of this.feeds) this.state[f.id] = { ...this.state[f.id], nextDueMs: 0, lastError: null };
+    this.store.log('info', `Feed settings saved (${this.feeds.filter(f => f.enabled).map(feedLabel).join(', ') || 'none enabled'})`, this.now());
+  }
+
+  setBudget(input) {
+    this.limits = validateBudget(input);
+    this.budget.update(this.limits);
+    this.store.setSetting('budget', this.limits);
+    this.store.log('info', `Budget saved: ${this.limits.maxRequestsPerHour} requests/hour, ${this.limits.maxResultsPerMinute} results/minute`, this.now());
+  }
+
+  status() {
+    const t = this.now();
+    const enabled = this.feeds.filter(f => f.enabled);
+    return {
+      running: this.running,
+      tokenStatus: this.tokenStatus,
+      tokenHint: this.token ? `…${this.token.slice(-4)}` : null,
+      pausedUntil: this.pausedUntil > t ? this.pausedUntil : null,
+      budget: {
+        ...this.limits,
+        ...this.budget.usage(t),
+        minGapMs: this.budget.minGapMs(),
+        plannedPerHour: Math.round(enabled.reduce((s, f) => s + 3600 / f.intervalSec, 0)),
+      },
+      feeds: this.feeds.map(f => {
+        const s = this.state[f.id] ?? {};
+        return { ...f, label: feedLabel(f), state: { ...s, nextDueInMs: f.enabled ? Math.max(0, (s.nextDueMs ?? 0) - t) : null } };
+      }),
+    };
+  }
+
+  tick() {
+    if (this.busy || !this.running || this.blocked()) return;
+    const t = this.now();
+    if (t < this.pausedUntil) return;
+    this.maybePruneRaw(t);
+    const due = this.feeds
+      .filter(f => f.enabled && f.filterIds.length && (this.state[f.id]?.nextDueMs ?? 0) <= t)
+      .sort((a, b) => (this.state[a.id]?.nextDueMs ?? 0) - (this.state[b.id]?.nextDueMs ?? 0));
+    const feed = due[0];
+    if (!feed || !this.budget.canSend(t, feed.perPage)) return;
+    this.state[feed.id] = { ...this.state[feed.id], nextDueMs: t + feed.intervalSec * 1000 };
+    this.busy = this.runCycle(feed)
+      .catch(err => this.store.log('error', `${feedLabel(feed)}: ${err.message}`, this.now()))
+      .finally(() => { this.busy = null; });
+  }
+
+  maybePruneRaw(t) {
+    if (!this.limits.rawRetentionDays || t - this.lastPruneMs < 3_600_000) return;
+    this.lastPruneMs = t;
+    const n = this.store.pruneRaw(t - this.limits.rawRetentionDays * 86_400_000);
+    if (n) this.store.log('info', `Removed ${n} raw responses older than ${this.limits.rawRetentionDays} days`, t);
+  }
+
+  async waitForBudget(expected) {
+    for (;;) {
+      if (!this.running || this.blocked() || this.closed) return false;
+      const wait = this.budget.waitMs(this.now(), expected);
+      if (wait === 0) return true;
+      await sleep(Math.min(wait, 1000));
+    }
+  }
+
+  async runCycle(feed) {
+    const startedMs = this.now();
+    const cycleId = this.store.startCycle(feed.id, startedMs);
+    const seen = new Set();
+    const exclude = new Set();
+    let totalByFilter = null;
+    let complete = false;
+    let failed = false;
+    let requests = 0;
+    let last = null;
+
+    for (let seq = 0; seq <= feed.followUps; seq++) {
+      if (seq > 0 && !(await this.waitForBudget(feed.perPage))) break;
+      const res = await this.request(feed, [...exclude]);
+      requests++;
+      this.budget.recordRequest(res.sentMs);
+      const raw = res.text != null ? zlib.gzipSync(res.text) : null;
+
+      if (!res.ok) {
+        failed = true;
+        this.store.recordPoll({ seq, ...res, httpStatus: res.status, ok: false }, raw, [], { feedId: feed.id, cycleId });
+        this.handleError(feed, res);
+        last = res;
+        break;
+      }
+
+      const norm = normalize(feed.kind, res.body, feed.mode);
+      this.budget.recordResults(res.receivedMs, norm.received);
+      let newInCycle = 0;
+      for (const it of norm.items) {
+        if (!seen.has(it.key)) { seen.add(it.key); newInCycle++; }
+        for (const x of it.excludeIds) exclude.add(x);
+      }
+      if (seq === 0 && norm.totalByFilter !== null) totalByFilter = norm.totalByFilter;
+      const pageFull = norm.received >= feed.perPage;
+      const moreByTotal = totalByFilter !== null && seen.size < totalByFilter;
+      const fullPage = pageFull || moreByTotal;
+      this.store.recordPoll({
+        seq, ...res, httpStatus: res.status, ok: true, error: null,
+        received: norm.received, newInCycle, duplicates: norm.duplicates, invalid: norm.invalid,
+        totalByFilter: norm.totalByFilter, total: norm.total, fullPage,
+      }, raw, norm.items, { feedId: feed.id, cycleId });
+      this.onSuccess();
+      last = { ...res, received: norm.received };
+
+      // A short page means BetBurger had nothing more for this search. If its
+      // own total still says more exist, the cycle stays incomplete.
+      if (!pageFull) { complete = !moreByTotal; break; }
+      if (seq > 0 && newInCycle === 0) break; // exclusion brought nothing new; don't spend budget
+    }
+
+    let gone = 0;
+    if (complete && !failed) gone = this.store.markGone(feed.id, cycleId, startedMs);
+    const finishedMs = this.now();
+    this.store.finishCycle(cycleId, { finishedMs, requests, uniqueItems: seen.size, totalByFilter, complete, failed });
+    this.state[feed.id] = {
+      ...this.state[feed.id],
+      lastCycleMs: startedMs,
+      lastStatus: failed ? 'error' : 'ok',
+      lastHttp: last?.status ?? null,
+      lastError: failed ? last?.error ?? 'error' : null,
+      lastUnique: seen.size,
+      lastTotalByFilter: totalByFilter,
+      lastComplete: complete,
+      lastRequests: requests,
+      lastGone: gone,
+      cycles: (this.state[feed.id]?.cycles ?? 0) + 1,
+    };
+  }
+
+  onSuccess() {
+    this.tokenStatus = 'ok';
+    this.backoffMs = 60_000;
+  }
+
+  handleError(feed, res) {
+    const t = this.now();
+    const label = feedLabel(feed);
+    if (res.status === 401) {
+      this.tokenStatus = 'invalid';
+      this.store.log('error', 'BetBurger rejected the API token (401). Paste the current token from My Account → API.', t);
+    } else if (res.status === 402) {
+      this.tokenStatus = 'payment_required';
+      this.store.log('error', 'BetBurger says payment is required (402). Check the API subscription.', t);
+    } else if (res.status === 429) {
+      this.pausedUntil = t + this.backoffMs;
+      this.store.log('warn', `Rate limit (429) on ${label}. Pausing all requests for ${Math.round(this.backoffMs / 1000)} s.`, t);
+      this.backoffMs = Math.min(this.backoffMs * 2, 15 * 60_000);
+    } else if (res.status === 400) {
+      this.state[feed.id].nextDueMs = t + feed.intervalSec * 4000;
+      this.store.log('error', `${label}: BetBurger refused the request (400): ${res.error}. Check the filter IDs.`, t);
+    } else {
+      this.store.log('warn', `${label}: ${res.error}`, t);
+    }
+  }
+
+  // Never log or store the request: its body carries the token.
+  async request(feed, excludeIds) {
+    const base = feed.mode === 'live' ? this.config.liveUrl : this.config.prematchUrl;
+    const params = new URLSearchParams();
+    params.append('access_token', this.token);
+    for (const f of feed.filterIds) params.append('search_filter[]', String(f));
+    params.append('per_page', String(feed.perPage));
+    if (feed.sortBy) params.append('sort_by', feed.sortBy);
+    for (const b of feed.bookmakers) params.append('bookmakers2[]', String(b));
+    for (const a of feed.eventArbTypes) params.append('event_arb_types[]', String(a));
+    for (const x of excludeIds) params.append('excluded_bets[]', x);
+
+    const scrub = s => (s && this.token ? s.split(this.token).join('[token]') : s);
+    const sentMs = this.now();
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), this.config.requestTimeoutMs);
+    try {
+      const r = await this.fetchImpl(base + KINDS[feed.kind].path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
+        body: params.toString(),
+        signal: ctrl.signal,
+      });
+      const text = scrub(await r.text());
+      const receivedMs = this.now();
+      let body = null;
+      try { body = JSON.parse(text); } catch { /* reported below */ }
+      const ok = r.ok && body !== null && typeof body === 'object';
+      return {
+        sentMs, receivedMs, durationMs: receivedMs - sentMs, status: r.status, ok, body, text,
+        bytes: Buffer.byteLength(text ?? ''), httpDate: r.headers.get('date'),
+        error: ok ? null : scrub(body?.message ? `HTTP ${r.status}: ${body.message}` : r.ok ? 'Response is not JSON' : `HTTP ${r.status}`),
+      };
+    } catch (e) {
+      const receivedMs = this.now();
+      return {
+        sentMs, receivedMs, durationMs: receivedMs - sentMs, status: null, ok: false, body: null, text: null, bytes: 0, httpDate: null,
+        error: e.name === 'AbortError' ? `Timeout after ${this.config.requestTimeoutMs} ms` : scrub(`Network error: ${e.cause?.code || e.message}`),
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}

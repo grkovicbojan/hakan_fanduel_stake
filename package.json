@@ -1,19 +1,14 @@
 {
-  "name": "hakan-mentor-basketball-webscrapping",
+  "name": "betburger-api-test",
+  "version": "0.1.0",
   "private": true,
-  "version": "1.0.0",
-  "workspaces": [
-    "backend",
-    "frontend"
-  ],
+  "description": "Measures what the BetBurger API delivers: Pinnacle-referenced valuebets and surebets, completeness, timing and reliability.",
   "scripts": {
-    "dev:backend": "npm --workspace backend run dev",
-    "dev:frontend": "npm --workspace frontend run dev",
-    "start:backend": "npm --workspace backend run start",
-    "build:frontend": "npm --workspace frontend run build",
-    "sync:extension-config": "node scripts/sync-extension-config.mjs"
-  },
-  "devDependencies": {
-    "dotenv": "^16.6.1"
+    "install:all": "npm --prefix backend install && npm --prefix frontend install",
+    "build": "npm --prefix frontend run build",
+    "start": "npm --prefix backend start",
+    "dev:backend": "npm --prefix backend start",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "test": "npm --prefix backend test"
   }
 }

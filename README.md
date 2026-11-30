@@ -1,79 +1,77 @@
-# SportBet Odds Comparator
+# BetBurger API test
 
-Monorepo with 3 parts:
-- `backend`: Express + TimescaleDB + Worker Threads + WebSocket
-- `frontend`: React + Vite dashboard/settings/alert pages
-- `extension`: Chrome MV3 extension for periodic HTML scraping
+A tool for the test phase (milestones M1–M3). It answers one question with measurements:
+can the BetBurger API reliably deliver the opportunities where Betano/Stoiximan beats Pinnacle?
 
-## 1) Global Environment
+It polls BetBurger's API, keeps every response as evidence, and reports:
 
-Create root `.env` from `.env.example`:
+- **Delivery completeness**: did each search receive everything BetBurger had for the filter? The API has no page
+  parameter and returns at most 30 results per request. When a page comes back full, the tool asks again with
+  `excluded_bets[]`, and uses BetBurger's own `totalByFilter` (surebets) to tell whether anything was left.
+- **Timing**: API response time; how old an opportunity was when first received (from BetBurger's `created_at`); how
+  long opportunities last; how many were seen in a single request only.
+- **Reliability**: success rate, errors by type (401/402/429/5xx/timeouts), gaps, duplicates, invalid records, and
+  a check of each surebet's and valuebet's percent against its own odds.
+- **Spot checks**: a person compares Pinnacle (or Sportmarket) with Betano/Stoiximan on the websites. The tool
+  computes Pinnacle's fair price and records whether BetBurger showed the opportunity. This gives an estimated miss rate.
 
-```bash
-cp .env.example .env
-```
+What it cannot do: prove that BetBurger receives 100% of Pinnacle's odds. That needs Pinnacle's own data feed
+(the optional M7). The report says so rather than estimating.
 
-All services use this one file.
+The old SportBet code (FanDuel/Stake scraper) is on the `main` branch. This tool lives on the `betburger-test` branch.
 
-Set `HUB_DATABASE_URL` to a dedicated role on the shared identity PostgreSQL
-database and use the same `AUTH_JWT_SECRET` as the other Weien Wong services.
-SportBet serves its own registration and sign-in forms. Accounts created here
-can sign in on the other services without a second registration; this does not
-require the Hub web process to be running. Existing SportBet project membership
-and invite history stay in the SportBet database, keyed to the shared identity
-after the older SportBet password has been proved once.
+## Requirements
 
-For frontend, Vite reads root `.env` (`envDir: ".."`).  
-For extension, run config sync:
+- Node.js 22.13 or newer (uses the built-in `node:sqlite`; no database server).
+- A BetBurger account with API access, an API token (My Account → API), and filters made in BetBurger's Multifilters.
 
-```bash
-npm run sync:extension-config
-```
-
-## 2) Install
+## Setup
 
 ```bash
-npm install
+cp .env.example .env          # then edit it
+npm run install:all
+npm run build                 # builds the web UI into frontend/dist
+npm start                     # http://127.0.0.1:4100
 ```
 
-## 3) Database
+Try it first without BetBurger: set `MOCK_BETBURGER=1` in `.env`. All data then comes from a built-in fake API,
+the UI shows a "MOCK MODE" banner, every name says "Mock", and it uses its own database file.
 
-TimescaleDB must be installed in PostgreSQL.
+To keep it running: `pm2 start npm --name betburger-test -- start` (from this folder).
 
-```bash
-npm --workspace backend run migrate
+To open it from another computer, either use an SSH tunnel (`ssh -L 4100:127.0.0.1:4100 server`) or put it
+behind nginx with HTTPS and set `APP_PASSWORD`. The server refuses to listen on a public address without a password.
+
+## Running the test
+
+1. On betburger.com, create the filters:
+   - **Valuebets V2**: Reference Odds = Pinnacle (no-vig); bookmaker = the client's Betano or Stoiximan. One filter for prematch, one for live.
+   - **Surebets**: Pinnacle with Betano/Stoiximan. Prematch and live.
+2. In the tool: **Settings** → enter each filter ID, enable the feeds, and set the request budget.
+   - Use 800/hour (Prematch plan) or 2,000/hour (Live plan), from BetBurger's terms 2.13, unless BetBurger confirms
+     another limit in writing. Exceeding it can get the account blocked with no refund.
+3. **Status** → paste the API token, then **Start polling**.
+   - The token changes with every BetBurger session. If the banner says the token was rejected, paste the new one.
+4. Over the 7 days, do spot checks on the **Spot checks** page, at different times and in different sports, prematch and live.
+5. **Report** → choose the period, read the numbers, and download the JSON/CSV files for the written report.
+   "How each number is measured" in the report lists every definition.
+
+BetBurger's terms allow API data for the account holder's own use only. Don't pass raw data to anyone else without
+BetBurger's written permission.
+
+## Layout
+
+```
+backend/   Express API, poller, SQLite (backend/data/), mock BetBurger
+  src/poller.js      polling, follow-ups, completeness, error handling
+  src/budget.js      request and result limits
+  src/normalize.js   BetBurger response → opportunity (per the public OpenAPI spec)
+  src/report.js      metrics and their definitions
+  src/mock.js        fake BetBurger API for trying the tool
+  src/data/betburger-entities.json   bookmaker/sport/market names (npm --prefix backend run update-entities)
+  test/              npm test
+frontend/  React UI (Vite)
 ```
 
-## 4) Run
-
-Backend:
-
-```bash
-npm run dev:backend
-```
-
-Frontend:
-
-```bash
-npm run dev:frontend
-```
-
-Extension:
-- Open `chrome://extensions`
-- Enable Developer mode
-- Load unpacked extension from `extension/`
-
-## API Summary
-
-- `POST /api/health`
-  - req: `{ data: "<main website url>" }`
-  - res: `{ data: "ok" }`
-
-- `POST /api/scrape`
-  - req: `{ type: "M"|"S", url, data, timestamp }`
-  - res (M): `{ result, intervals: { scrapeInterval, refreshInterval }, urls: [] }`
-  - res (S): `{ result }`
-
-- `GET/POST/PUT/DELETE /setting`
-- `GET /dashboard`
-- `GET /alert`
+The API reference is public: https://rest-api-pr.betburger.com/v3/api-docs (prematch) and
+https://rest-api-lv.betburger.com/v3/api-docs (live).
