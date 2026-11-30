@@ -17,6 +17,8 @@ export function createApp({ config, db, fetchImpl }) {
   const clock = { ntpSynchronized: 'unknown', checkedAt: null };
   const app = express();
   app.disable('x-powered-by');
+  // nginx on the same machine sets X-Forwarded-For; trust only it, so req.ip is the real client.
+  app.set('trust proxy', 'loopback');
 
   // The fake BetBurger API (mock mode only). Our own poller calls it.
   if (config.mock) app.use('/mock', createMockRouter({ errorRate: config.mockErrorRate }));
