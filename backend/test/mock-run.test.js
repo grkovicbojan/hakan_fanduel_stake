@@ -2,14 +2,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadConfig } from '../src/config.js';
-import { openDb } from '../src/db.js';
 import { createApp } from '../src/server.js';
 import { sleep } from '../src/util.js';
+import { testDb } from './db.js';
 
-test('mock run: requests, opportunities, report and exports', async () => {
+test('mock run: requests, opportunities, report and exports', async t => {
   const config = { ...loadConfig({ MOCK_BETBURGER: '1', MOCK_ERROR_RATE: '0' }), frontendDist: '/nonexistent' };
-  const db = openDb(':memory:');
-  const { app, poller } = createApp({ config, db });
+  const db = await testDb(t);
+  const { app, poller } = await createApp({ config, db });
   const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
   const base = `http://127.0.0.1:${server.address().port}`;
   config.prematchUrl = `${base}/mock/pr`;
@@ -62,6 +62,5 @@ test('mock run: requests, opportunities, report and exports', async () => {
   } finally {
     await poller.shutdown();
     server.close();
-    db.close();
   }
 });

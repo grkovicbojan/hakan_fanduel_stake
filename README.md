@@ -22,7 +22,8 @@ The old SportBet code (FanDuel/Stake scraper) is on the `main` branch. This tool
 
 ## Requirements
 
-- Node.js 22.13 or newer (uses the built-in `node:sqlite`; no database server).
+- Node.js 22.13 or newer.
+- PostgreSQL, with a login and two databases for the tool (`betburger`, and `betburger_test` for `npm test`); see `.env.example`.
 - A BetBurger account with API access, an API token (My Account → API), and filters made in BetBurger's Multifilters.
 
 ## Setup
@@ -35,7 +36,7 @@ npm start                     # http://127.0.0.1:4100
 ```
 
 Try it first without BetBurger: set `MOCK_BETBURGER=1` in `.env`. All data then comes from a built-in fake API,
-the UI shows a "MOCK MODE" banner, every name says "Mock", and it uses its own database file.
+the UI shows a "MOCK MODE" banner, every name says "Mock", and it uses its own database schema (`mock`).
 
 To keep it running: `pm2 start npm --name betburger-test -- start` (from this folder).
 
@@ -62,7 +63,8 @@ BetBurger's written permission.
 ## Layout
 
 ```
-backend/   Express API, poller, SQLite (backend/data/), mock BetBurger
+backend/   Express API, poller, PostgreSQL storage, mock BetBurger
+  src/db.js          tables (created on start) and query helpers
   src/poller.js      polling, follow-ups, completeness, error handling
   src/budget.js      request and result limits
   src/normalize.js   BetBurger response → opportunity (per the public OpenAPI spec)

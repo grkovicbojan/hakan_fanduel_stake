@@ -21,14 +21,12 @@ export class Poller {
     this.fetchImpl = fetchImpl;
     this.now = now;
     this.tickMs = tickMs;
-    this.feeds = mergeFeeds(store.getSetting('feeds', null));
-    this.limits = { ...config.defaults, ...store.getSetting('budget', {}) };
+    this.feeds = mergeFeeds(null);
+    this.limits = { ...config.defaults };
     this.budget = new Budget(this.limits);
-    const t = now();
-    this.budget.seed(store.recentRequestTimes(t - 3_600_000), store.recentResults(t - 60_000));
-    this.token = store.getSetting('token', '') || config.initialToken || '';
+    this.token = config.initialToken || '';
     this.tokenStatus = this.token ? 'unknown' : 'missing';
-    this.running = Boolean(store.getSetting('running', false));
+    this.running = false;
     this.pausedUntil = 0;
     this.backoffMs = 60_000;
     this.state = Object.fromEntries(this.feeds.map(f => [f.id, { nextDueMs: 0 }]));
@@ -36,6 +34,21 @@ export class Poller {
     this.timer = null;
     this.closed = false;
     this.lastPruneMs = 0;
+  }
+
+  // Saved settings and the last hour's requests (so a restart can't overspend the budget).
+  async init() {
+    const { store } = this;
+    this.feeds = mergeFeeds(await store.getSetting('feeds', null));
+    this.limits = { ...this.config.defaults, ...(await store.getSetting('budget', {})) };
+    this.budget = new Budget(this.limits);
+    const t = this.now();
+    this.budget.seed(await store.recentRequestTimes(t - 3_600_000), await store.recentResults(t - 60_000));
+    this.token = (await store.getSetting('token', '')) || this.config.initialToken || '';
+    this.tokenStatus = this.token ? 'unknown' : 'missing';
+    this.running = Boolean(await store.getSetting('running', false));
+    this.state = Object.fromEntries(this.feeds.map(f => [f.id, { nextDueMs: 0 }]));
+    return this;
   }
 
   start() {
@@ -54,31 +67,31 @@ export class Poller {
     return BLOCKING.has(this.tokenStatus);
   }
 
-  setRunning(running) {
+  async setRunning(running) {
     this.running = Boolean(running);
-    this.store.setSetting('running', this.running);
-    this.store.log('info', this.running ? 'Polling started' : 'Polling stopped', this.now());
+    await this.store.setSetting('running', this.running);
+    await this.store.log('info', this.running ? 'Polling started' : 'Polling stopped', this.now());
   }
 
-  setToken(token) {
+  async setToken(token) {
     this.token = String(token ?? '').trim();
     this.tokenStatus = this.token ? 'unknown' : 'missing';
-    this.store.setSetting('token', this.token);
-    this.store.log('info', this.token ? 'API token updated' : 'API token removed', this.now());
+    await this.store.setSetting('token', this.token);
+    await this.store.log('info', this.token ? 'API token updated' : 'API token removed', this.now());
   }
 
-  setFeeds(input) {
+  async setFeeds(input) {
     this.feeds = validateFeeds(input);
-    this.store.setSetting('feeds', this.feeds);
+    await this.store.setSetting('feeds', this.feeds);
     for (const f of this.feeds) this.state[f.id] = { ...this.state[f.id], nextDueMs: 0, lastError: null };
-    this.store.log('info', `Feed settings saved (${this.feeds.filter(f => f.enabled).map(feedLabel).join(', ') || 'none enabled'})`, this.now());
+    await this.store.log('info', `Feed settings saved (${this.feeds.filter(f => f.enabled).map(feedLabel).join(', ') || 'none enabled'})`, this.now());
   }
 
-  setBudget(input) {
+  async setBudget(input) {
     this.limits = validateBudget(input);
     this.budget.update(this.limits);
-    this.store.setSetting('budget', this.limits);
-    this.store.log('info', `Budget saved: ${this.limits.maxRequestsPerHour} requests/hour, ${this.limits.maxResultsPerMinute} results/minute`, this.now());
+    await this.store.setSetting('budget', this.limits);
+    await this.store.log('info', `Budget saved: ${this.limits.maxRequestsPerHour} requests/hour, ${this.limits.maxResultsPerMinute} results/minute`, this.now());
   }
 
   status() {
@@ -121,8 +134,9 @@ export class Poller {
   maybePruneRaw(t) {
     if (!this.limits.rawRetentionDays || t - this.lastPruneMs < 3_600_000) return;
     this.lastPruneMs = t;
-    const n = this.store.pruneRaw(t - this.limits.rawRetentionDays * 86_400_000);
-    if (n) this.store.log('info', `Removed ${n} raw responses older than ${this.limits.rawRetentionDays} days`, t);
+    this.store.pruneRaw(t - this.limits.rawRetentionDays * 86_400_000)
+      .then(n => n && this.store.log('info', `Removed ${n} raw responses older than ${this.limits.rawRetentionDays} days`, t))
+      .catch(e => this.store.log('error', `Removing old raw responses failed: ${e.message}`, t));
   }
 
   async waitForBudget(expected) {
@@ -136,7 +150,7 @@ export class Poller {
 
   async runCycle(feed) {
     const startedMs = this.now();
-    const cycleId = this.store.startCycle(feed.id, startedMs);
+    const cycleId = await this.store.startCycle(feed.id, startedMs);
     const seen = new Set();
     const exclude = new Set();
     let totalByFilter = null;
@@ -154,7 +168,7 @@ export class Poller {
 
       if (!res.ok) {
         failed = true;
-        this.store.recordPoll({ seq, ...res, httpStatus: res.status, ok: false }, raw, [], { feedId: feed.id, cycleId });
+        await this.store.recordPoll({ seq, ...res, httpStatus: res.status, ok: false }, raw, [], { feedId: feed.id, cycleId });
         this.handleError(feed, res);
         last = res;
         break;
@@ -173,7 +187,7 @@ export class Poller {
       const pageFull = norm.received >= pageSize;
       const moreByTotal = totalByFilter !== null && seen.size < totalByFilter;
       const fullPage = pageFull || moreByTotal;
-      this.store.recordPoll({
+      await this.store.recordPoll({
         seq, ...res, httpStatus: res.status, ok: true, error: null,
         received: norm.received, newInCycle, duplicates: norm.duplicates, invalid: norm.invalid,
         totalByFilter: norm.totalByFilter, total: norm.total, fullPage,
@@ -188,9 +202,9 @@ export class Poller {
     }
 
     let gone = 0;
-    if (complete && !failed) gone = this.store.markGone(feed.id, cycleId, startedMs);
+    if (complete && !failed) gone = await this.store.markGone(feed.id, cycleId, startedMs);
     const finishedMs = this.now();
-    this.store.finishCycle(cycleId, { finishedMs, requests, uniqueItems: seen.size, totalByFilter, complete, failed });
+    await this.store.finishCycle(cycleId, { finishedMs, requests, uniqueItems: seen.size, totalByFilter, complete, failed });
     this.state[feed.id] = {
       ...this.state[feed.id],
       lastCycleMs: startedMs,

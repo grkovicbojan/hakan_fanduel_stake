@@ -11,9 +11,9 @@ import { createMockRouter } from './mock.js';
 import { Poller } from './poller.js';
 import { Store } from './store.js';
 
-export function createApp({ config, db, fetchImpl }) {
+export async function createApp({ config, db, fetchImpl }) {
   const store = new Store(db);
-  const poller = new Poller({ store, config, fetchImpl });
+  const poller = await new Poller({ store, config, fetchImpl }).init();
   const clock = { ntpSynchronized: 'unknown', checkedAt: null };
   const app = express();
   app.disable('x-powered-by');
@@ -53,14 +53,14 @@ function checkClock(clock, store) {
   });
 }
 
-function main() {
+async function main() {
   const config = loadConfig();
   if (!isLoopback(config.host) && !config.password) {
     console.error(`Refusing to listen on ${config.host} without APP_PASSWORD. Set it in .env, or use HOST=127.0.0.1.`);
     process.exit(1);
   }
-  const db = openDb(config.dbFile);
-  const { app, store, poller, clock } = createApp({ config, db });
+  const db = await openDb(config.databaseUrl, config.dbSchema);
+  const { app, store, poller, clock } = await createApp({ config, db });
   const server = app.listen(config.port, config.host, () => {
     if (config.mock) {
       const base = `http://127.0.0.1:${server.address().port}/mock`;
@@ -69,7 +69,7 @@ function main() {
     }
     const where = `http://${config.host}:${server.address().port}`;
     store.log('info', `Server started at ${where}${config.mock ? ' in MOCK MODE (generated data)' : ''}`);
-    console.log(`BetBurger API test listening on ${where}${config.mock ? ' (MOCK MODE)' : ''}. Database: ${config.dbFile}`);
+    console.log(`BetBurger API test listening on ${where}${config.mock ? ' (MOCK MODE)' : ''}. Database schema: ${config.dbSchema}`);
     poller.start();
     checkClock(clock, store);
     setInterval(() => checkClock(clock, store), 6 * 3_600_000).unref();
@@ -78,11 +78,16 @@ function main() {
   const stop = async () => {
     await poller.shutdown();
     server.close();
-    db.close();
+    await db.end();
     process.exit(0);
   };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch(e => {
+    console.error(`Could not start: ${e.message}`);
+    process.exit(1);
+  });
+}

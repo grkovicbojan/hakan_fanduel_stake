@@ -10,14 +10,15 @@ function int(value, fallback) {
 
 export function loadConfig(env = process.env) {
   const mock = env.MOCK_BETBURGER === '1';
-  const dataDir = path.resolve(BACKEND_DIR, env.DATA_DIR || 'data');
   return {
     mock,
     mockErrorRate: Number.isFinite(Number(env.MOCK_ERROR_RATE)) && env.MOCK_ERROR_RATE !== undefined ? Number(env.MOCK_ERROR_RATE) : 0.004,
     host: env.HOST || '127.0.0.1',
     port: int(env.PORT, 4100),
     password: env.APP_PASSWORD || '',
-    dbFile: path.join(dataDir, mock ? 'betburger-test.mock.sqlite' : 'betburger-test.sqlite'),
+    databaseUrl: env.DATABASE_URL || '',
+    // Mock data goes to its own schema and never mixes with real test data.
+    dbSchema: env.DB_SCHEMA || (mock ? 'mock' : 'public'),
     // In mock mode these are replaced with the local mock once the port is known.
     prematchUrl: (env.BETBURGER_PREMATCH_URL || 'https://rest-api-pr.betburger.com').replace(/\/+$/, ''),
     liveUrl: (env.BETBURGER_LIVE_URL || 'https://rest-api-lv.betburger.com').replace(/\/+$/, ''),

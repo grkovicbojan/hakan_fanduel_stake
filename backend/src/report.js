@@ -1,6 +1,7 @@
 // Test metrics for a time window, each with the definition the client's
 // requirements ask for. Nothing here is estimated: a metric with no data
 // comes back as null and the UI shows it as "not measured".
+import { all } from './db.js';
 import { bookmakerName, sportName } from './entities.js';
 import { feedLabel } from './feeds.js';
 import { analyseSpotCheck } from './spotcheck.js';
@@ -21,24 +22,24 @@ export const DEFINITIONS = {
   spotCheckMissRate: 'Of the spot checks where the Betano/Stoiximan price was above Pinnacle\'s fair price (so BetBurger should show it), the share marked "not shown". Fair price by the proportional method; BetBurger\'s own method is not published.',
 };
 
-function feedReport(db, feed, fromMs, toMs) {
-  const polls = db.prepare(`SELECT seq, sent_ms, ok, http_status, error, duration_ms, received, new_in_cycle, duplicates, invalid, full_page
-    FROM polls WHERE feed_id = ? AND sent_ms BETWEEN ? AND ? ORDER BY sent_ms`).all(feed.id, fromMs, toMs);
+async function feedReport(db, feed, fromMs, toMs) {
+  const polls = await all(db, `SELECT seq, sent_ms, ok, http_status, error, duration_ms, received, new_in_cycle, duplicates, invalid, full_page
+    FROM polls WHERE feed_id = $1 AND sent_ms BETWEEN $2 AND $3 ORDER BY sent_ms`, [feed.id, fromMs, toMs]);
   if (!polls.length) return { id: feed.id, label: feedLabel(feed), enabled: feed.enabled, requests: { total: 0 } };
 
   const okPolls = polls.filter(p => p.ok);
   const errors = topCounts(polls.filter(p => !p.ok).map(p => (p.http_status ? `HTTP ${p.http_status}` : p.error?.split(':')[0] ?? 'error')), 10);
   const followUps = polls.filter(p => p.seq > 0);
 
-  const cycles = db.prepare(`SELECT complete, failed, total_by_filter, unique_items, requests
-    FROM cycles WHERE feed_id = ? AND started_ms BETWEEN ? AND ?`).all(feed.id, fromMs, toMs);
+  const cycles = await all(db, `SELECT complete, failed, total_by_filter, unique_items, requests
+    FROM cycles WHERE feed_id = $1 AND started_ms BETWEEN $2 AND $3`, [feed.id, fromMs, toMs]);
   const done = cycles.filter(c => !c.failed);
   const incomplete = done.filter(c => !c.complete);
   const knownMissing = incomplete.filter(c => c.total_by_filter != null).map(c => Math.max(0, c.total_by_filter - c.unique_items));
 
-  const opps = db.prepare(`SELECT sport_id, market_label, target_bk, percent_first, percent_max, first_seen_ms, last_seen_ms, gone_ms,
+  const opps = await all(db, `SELECT sport_id, market_label, target_bk, percent_first, percent_max, first_seen_ms, last_seen_ms, gone_ms,
     seen_polls, bb_created_ms, bb_updated_first_ms, check_mismatch, reappeared
-    FROM opportunities WHERE feed_id = ? AND first_seen_ms BETWEEN ? AND ?`).all(feed.id, fromMs, toMs);
+    FROM opportunities WHERE feed_id = $1 AND first_seen_ms BETWEEN $2 AND $3`, [feed.id, fromMs, toMs]);
   const gone = opps.filter(o => o.gone_ms != null);
   const hours = Math.max((Math.min(toMs, polls[polls.length - 1].sent_ms) - polls[0].sent_ms) / 3_600_000, 1 / 60);
 
@@ -110,8 +111,8 @@ function feedReport(db, feed, fromMs, toMs) {
   };
 }
 
-function spotCheckReport(db, fromMs, toMs) {
-  const rows = db.prepare('SELECT * FROM spot_checks WHERE checked_ms BETWEEN ? AND ? ORDER BY checked_ms').all(fromMs, toMs);
+async function spotCheckReport(db, fromMs, toMs) {
+  const rows = await all(db, 'SELECT * FROM spot_checks WHERE checked_ms BETWEEN $1 AND $2 ORDER BY checked_ms', [fromMs, toMs]);
   const shouldShow = rows.filter(r => r.expected === 'valuebet');
   const decided = shouldShow.filter(r => r.found !== 'unsure');
   const missed = decided.filter(r => r.found === 'no').length;
@@ -127,19 +128,21 @@ function spotCheckReport(db, fromMs, toMs) {
   };
 }
 
-export function buildReport({ db, feeds, fromMs, toMs, meta }) {
+export async function buildReport({ db, feeds, fromMs, toMs, meta }) {
+  const events = await all(db, `SELECT at_ms, level, message FROM events_log WHERE at_ms BETWEEN $1 AND $2 AND level != 'debug'
+    ORDER BY at_ms DESC LIMIT 1000`, [fromMs, toMs]);
   return {
     generatedAt: iso(Date.now()),
     window: { from: iso(fromMs), to: iso(toMs) },
     meta,
-    feeds: feeds.map(f => feedReport(db, f, fromMs, toMs)),
-    spotChecks: spotCheckReport(db, fromMs, toMs),
-    events: db.prepare('SELECT at_ms, level, message FROM events_log WHERE at_ms BETWEEN ? AND ? AND level != ? ORDER BY at_ms DESC LIMIT 1000')
-      .all(fromMs, toMs, 'debug').map(e => ({ at: iso(e.at_ms), level: e.level, message: e.message })),
+    feeds: await Promise.all(feeds.map(f => feedReport(db, f, fromMs, toMs))),
+    spotChecks: await spotCheckReport(db, fromMs, toMs),
+    events: events.map(e => ({ at: iso(e.at_ms), level: e.level, message: e.message })),
     definitions: DEFINITIONS,
   };
 }
 
 export function spotCheckRow(r) {
-  return { ...r, pinnacleOtherOdds: JSON.parse(r.pinnacle_other_odds), ...analyseSpotCheck({ pinnacleOdds: r.pinnacle_odds, pinnacleOtherOdds: JSON.parse(r.pinnacle_other_odds), softOdds: r.soft_odds }) };
+  const other = r.pinnacle_other_odds;
+  return { ...r, pinnacleOtherOdds: other, ...analyseSpotCheck({ pinnacleOdds: r.pinnacle_odds, pinnacleOtherOdds: other, softOdds: r.soft_odds }) };
 }

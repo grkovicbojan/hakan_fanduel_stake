@@ -1,7 +1,7 @@
-import fs from 'node:fs';
 import express from 'express';
+import { all, one } from './db.js';
 import { bookmakerName, entities, marketLabel, sportName } from './entities.js';
-import { KINDS, feedLabel } from './feeds.js';
+import { KINDS, feedLabel, validateBudget, validateFeeds } from './feeds.js';
 import { buildReport, spotCheckRow } from './report.js';
 import { analyseSpotCheck, validateSpotCheck } from './spotcheck.js';
 import { csv, iso } from './util.js';
@@ -9,14 +9,15 @@ import { csv, iso } from './util.js';
 class UserError extends Error {}
 
 // Validation errors become 400 with their message; anything else is a 500.
-const route = fn => (req, res, next) => {
+const route = fn => async (req, res, next) => {
   try {
-    fn(req, res);
+    await fn(req, res);
   } catch (e) {
     if (e instanceof UserError || e.userError) return res.status(400).json({ error: e.message });
     next(e);
   }
 };
+// Marks errors thrown while checking the input (not database errors) as the user's.
 const userError = fn => (...args) => {
   try { return fn(...args); } catch (e) { e.userError = true; throw e; }
 };
@@ -51,10 +52,6 @@ function oppView(r) {
   };
 }
 
-function fileSize(file) {
-  try { return fs.statSync(file).size; } catch { return 0; }
-}
-
 export function apiRouter({ db, store, poller, config, clock }) {
   const r = express.Router();
   r.use(express.json({ limit: '100kb' }));
@@ -76,29 +73,31 @@ export function apiRouter({ db, store, poller, config, clock }) {
     times: 'All times UTC (ISO 8601).',
   });
 
-  r.get('/status', route((req, res) => {
-    const counts = db.prepare(`SELECT (SELECT COUNT(*) FROM polls) AS polls, (SELECT COUNT(*) FROM opportunities) AS opportunities,
-      (SELECT COUNT(*) FROM spot_checks) AS spotChecks, (SELECT MIN(sent_ms) FROM polls) AS firstPollMs`).get();
-    const events = db.prepare('SELECT at_ms, level, message FROM events_log ORDER BY id DESC LIMIT 200').all();
+  r.get('/status', route(async (req, res) => {
+    const db_ = await one(db, `SELECT (SELECT COUNT(*) FROM polls) AS "polls", (SELECT COUNT(*) FROM opportunities) AS "opportunities",
+      (SELECT COUNT(*) FROM spot_checks) AS "spotChecks", (SELECT MIN(sent_ms) FROM polls) AS "firstPollMs",
+      (SELECT COALESCE(SUM(pg_total_relation_size(c.oid)), 0)::bigint FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = current_schema() AND c.relkind = 'r') AS "bytes"`);
+    const events = await all(db, 'SELECT at_ms, level, message FROM events_log ORDER BY id DESC LIMIT 200');
     res.json({
       mock: config.mock,
       serverTime: Date.now(),
       clock,
       ...poller.status(),
-      db: { bytes: fileSize(config.dbFile) + fileSize(`${config.dbFile}-wal`), ...counts },
+      db: db_,
       events: events.map(e => ({ atMs: e.at_ms, level: e.level, message: e.message })),
     });
   }));
 
-  r.post('/token', route((req, res) => {
+  r.post('/token', route(async (req, res) => {
     const token = req.body?.token;
     if (typeof token !== 'string' || token.length > 500) throw new UserError('Paste the token as text');
-    poller.setToken(token);
+    await poller.setToken(token);
     res.json({ tokenStatus: poller.tokenStatus });
   }));
 
-  r.post('/polling', route((req, res) => {
-    poller.setRunning(Boolean(req.body?.running));
+  r.post('/polling', route(async (req, res) => {
+    await poller.setRunning(Boolean(req.body?.running));
     res.json({ running: poller.running });
   }));
 
@@ -106,68 +105,73 @@ export function apiRouter({ db, store, poller, config, clock }) {
     res.json({ feeds: poller.feeds.map(f => ({ ...f, label: feedLabel(f) })), budget: poller.limits, sorts: Object.fromEntries(Object.entries(KINDS).map(([k, v]) => [k, v.sorts])) });
   }));
 
-  r.put('/settings', route((req, res) => {
-    if (req.body?.budget) userError(b => poller.setBudget(b))(req.body.budget);
-    if (req.body?.feeds) userError(f => poller.setFeeds(f))(req.body.feeds);
+  r.put('/settings', route(async (req, res) => {
+    // Check both before saving either.
+    const budget = req.body?.budget && userError(validateBudget)(req.body.budget);
+    const feeds = req.body?.feeds && userError(validateFeeds)(req.body.feeds);
+    if (budget) await poller.setBudget(budget);
+    if (feeds) await poller.setFeeds(feeds);
     res.json({ feeds: poller.feeds, budget: poller.limits });
   }));
 
-  r.get('/opportunities', route((req, res) => {
+  r.get('/opportunities', route(async (req, res) => {
     const where = [];
     const args = [];
+    const arg = x => { args.push(x); return `$${args.length}`; };
     const open = req.query.state !== 'all';
-    if (open) { where.push('gone_ms IS NULL AND last_seen_ms > ?'); args.push(Date.now() - 5 * 60_000); }
-    if (req.query.feed) { where.push('feed_id = ?'); args.push(String(req.query.feed)); }
+    if (open) where.push(`gone_ms IS NULL AND last_seen_ms > ${arg(Date.now() - 5 * 60_000)}`);
+    if (req.query.feed) where.push(`feed_id = ${arg(String(req.query.feed))}`);
     if (req.query.q) {
-      const like = `%${String(req.query.q).slice(0, 100)}%`;
-      where.push('(event_name LIKE ? OR league LIKE ? OR market_label LIKE ?)');
-      args.push(like, like, like);
+      const like = arg(`%${String(req.query.q).slice(0, 100).replace(/[\\%_]/g, c => `\\${c}`)}%`);
+      where.push(`(event_name ILIKE ${like} OR league ILIKE ${like} OR market_label ILIKE ${like})`);
     }
     if (req.query.around) {
       const t = Number(req.query.around);
       const w = Math.min(Number(req.query.windowMin) || 10, 240) * 60_000;
       if (!Number.isFinite(t)) throw new UserError('around must be a millisecond timestamp');
-      where.push('first_seen_ms <= ? AND last_seen_ms >= ?');
-      args.push(t + w, t - w);
+      where.push(`first_seen_ms <= ${arg(t + w)} AND last_seen_ms >= ${arg(t - w)}`);
     }
     const limit = Math.min(Math.max(Number(req.query.limit) || 300, 1), 2000);
-    const rows = db.prepare(`SELECT * FROM opportunities ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-      ORDER BY ${open ? 'percent_last DESC' : 'last_seen_ms DESC'} LIMIT ?`).all(...args, limit);
+    const rows = await all(db, `SELECT * FROM opportunities ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+      ORDER BY ${open ? 'percent_last DESC' : 'last_seen_ms DESC'} LIMIT ${arg(limit)}`, args);
     res.json({ items: rows.map(oppView) });
   }));
 
-  r.get('/opportunities/:key', route((req, res) => {
-    const row = db.prepare('SELECT * FROM opportunities WHERE key = ?').get(req.params.key);
+  r.get('/opportunities/:key', route(async (req, res) => {
+    const row = await one(db, 'SELECT * FROM opportunities WHERE key = $1', [req.params.key]);
     if (!row) return res.status(404).json({ error: 'Not found' });
-    const changes = db.prepare('SELECT at_ms, percent, target_odds, reference_odds FROM opportunity_changes WHERE key = ? ORDER BY at_ms').all(req.params.key);
-    const snapshot = JSON.parse(row.snapshot ?? 'null');
+    const changes = await all(db, 'SELECT at_ms, percent, target_odds, reference_odds FROM opportunity_changes WHERE key = $1 ORDER BY at_ms', [req.params.key]);
+    const snapshot = row.snapshot ?? null;
     const legs = snapshot?.legs?.map(l => ({ ...l, bookmaker: bookmakerName(l.bookmakerId), market: marketLabel(l.marketType, l.param, row.sport_id, l.period) }));
     res.json({ ...oppView(row), snapshot, legs, changes });
   }));
 
-  r.get('/report', route((req, res) => {
+  r.get('/report', route(async (req, res) => {
     const { fromMs, toMs } = range(req.query);
-    res.json(buildReport({ db, feeds: poller.feeds, fromMs, toMs, meta: reportMeta() }));
+    res.json(await buildReport({ db, feeds: poller.feeds, fromMs, toMs, meta: reportMeta() }));
   }));
 
-  r.get('/spot-checks', route((req, res) => {
+  r.get('/spot-checks', route(async (req, res) => {
     const { fromMs, toMs } = range(req.query);
-    const rows = db.prepare('SELECT * FROM spot_checks WHERE checked_ms BETWEEN ? AND ? ORDER BY checked_ms DESC').all(fromMs, toMs);
+    const rows = await all(db, 'SELECT * FROM spot_checks WHERE checked_ms BETWEEN $1 AND $2 ORDER BY checked_ms DESC', [fromMs, toMs]);
     res.json({ items: rows.map(spotCheckRow) });
   }));
 
-  r.post('/spot-checks', route((req, res) => {
+  r.post('/spot-checks', route(async (req, res) => {
     const c = userError(validateSpotCheck)(req.body ?? {}, Date.now());
     const a = analyseSpotCheck(c);
-    const info = db.prepare(`INSERT INTO spot_checks(created_ms, checked_ms, mode, sport, event, market, pinnacle_odds, pinnacle_other_odds,
-      soft_bookmaker, soft_odds, fair_odds, margin_pct, expected, found, opportunity_key, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(Date.now(), c.checkedMs, c.mode, c.sport, c.event, c.market, c.pinnacleOdds, JSON.stringify(c.pinnacleOtherOdds),
-        c.softBookmaker, c.softOdds, a.fairOdds, a.marginPct, a.expected, c.found, c.opportunityKey, c.note);
-    res.status(201).json(spotCheckRow(db.prepare('SELECT * FROM spot_checks WHERE id = ?').get(Number(info.lastInsertRowid))));
+    const row = await one(db, `INSERT INTO spot_checks(created_ms, checked_ms, mode, sport, event, market, pinnacle_odds, pinnacle_other_odds,
+      soft_bookmaker, soft_odds, fair_odds, margin_pct, expected, found, opportunity_key, note)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING *`,
+    [Date.now(), c.checkedMs, c.mode, c.sport, c.event, c.market, c.pinnacleOdds, JSON.stringify(c.pinnacleOtherOdds),
+      c.softBookmaker, c.softOdds, a.fairOdds, a.marginPct, a.expected, c.found, c.opportunityKey, c.note]);
+    res.status(201).json(spotCheckRow(row));
   }));
 
-  r.delete('/spot-checks/:id', route((req, res) => {
-    db.prepare('DELETE FROM spot_checks WHERE id = ?').run(Number(req.params.id));
+  r.delete('/spot-checks/:id', route(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) throw new UserError('Bad spot check id');
+    await db.query('DELETE FROM spot_checks WHERE id = $1', [id]);
     res.json({ ok: true });
   }));
 
@@ -180,14 +184,14 @@ export function apiRouter({ db, store, poller, config, clock }) {
     res.set('Content-Disposition', `attachment; filename="${name}"`).type(type).send(body);
   };
 
-  r.get('/export/report.json', route((req, res) => {
+  r.get('/export/report.json', route(async (req, res) => {
     const { fromMs, toMs } = range(req.query);
-    download(res, 'betburger-test-report.json', 'application/json', JSON.stringify(buildReport({ db, feeds: poller.feeds, fromMs, toMs, meta: reportMeta() }), null, 2));
+    download(res, 'betburger-test-report.json', 'application/json', JSON.stringify(await buildReport({ db, feeds: poller.feeds, fromMs, toMs, meta: reportMeta() }), null, 2));
   }));
 
-  r.get('/export/opportunities.csv', route((req, res) => {
+  r.get('/export/opportunities.csv', route(async (req, res) => {
     const { fromMs, toMs } = range(req.query);
-    const rows = db.prepare('SELECT * FROM opportunities WHERE first_seen_ms BETWEEN ? AND ? ORDER BY first_seen_ms').all(fromMs, toMs).map(oppView);
+    const rows = (await all(db, 'SELECT * FROM opportunities WHERE first_seen_ms BETWEEN $1 AND $2 ORDER BY first_seen_ms', [fromMs, toMs])).map(oppView);
     download(res, 'opportunities.csv', 'text/csv', csv(rows, [
       { label: 'feed', value: o => o.feedId }, { label: 'type', value: o => o.kind }, { label: 'mode', value: o => o.mode },
       { label: 'sport', value: o => o.sport }, { label: 'league', value: o => o.league }, { label: 'event', value: o => o.eventName },
@@ -203,9 +207,9 @@ export function apiRouter({ db, store, poller, config, clock }) {
     ]));
   }));
 
-  r.get('/export/requests.csv', route((req, res) => {
+  r.get('/export/requests.csv', route(async (req, res) => {
     const { fromMs, toMs } = range(req.query);
-    const rows = db.prepare('SELECT * FROM polls WHERE sent_ms BETWEEN ? AND ? ORDER BY sent_ms').all(fromMs, toMs);
+    const rows = await all(db, 'SELECT * FROM polls WHERE sent_ms BETWEEN $1 AND $2 ORDER BY sent_ms', [fromMs, toMs]);
     download(res, 'requests.csv', 'text/csv', csv(rows, [
       { label: 'id', value: p => p.id }, { label: 'feed', value: p => p.feed_id }, { label: 'cycle', value: p => p.cycle_id },
       { label: 'follow_up', value: p => p.seq }, { label: 'sent_utc', value: p => iso(p.sent_ms) },
@@ -217,9 +221,9 @@ export function apiRouter({ db, store, poller, config, clock }) {
     ]));
   }));
 
-  r.get('/export/spot-checks.csv', route((req, res) => {
+  r.get('/export/spot-checks.csv', route(async (req, res) => {
     const { fromMs, toMs } = range(req.query);
-    const rows = db.prepare('SELECT * FROM spot_checks WHERE checked_ms BETWEEN ? AND ? ORDER BY checked_ms').all(fromMs, toMs).map(spotCheckRow);
+    const rows = (await all(db, 'SELECT * FROM spot_checks WHERE checked_ms BETWEEN $1 AND $2 ORDER BY checked_ms', [fromMs, toMs])).map(spotCheckRow);
     download(res, 'spot-checks.csv', 'text/csv', csv(rows, [
       { label: 'checked_utc', value: s => iso(s.checked_ms) }, { label: 'mode', value: s => s.mode }, { label: 'sport', value: s => s.sport },
       { label: 'event', value: s => s.event }, { label: 'market', value: s => s.market }, { label: 'pinnacle_odds', value: s => s.pinnacle_odds },
