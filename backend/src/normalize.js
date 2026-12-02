@@ -1,6 +1,7 @@
 // Turns BetBurger API responses into one flat "opportunity" shape, following
 // the public OpenAPI spec (rest-api-pr.betburger.com/v3/api-docs):
-//   surebets:     { arbs: ArbsDto[], bets: BetDto[], total, totalByFilter, limit }
+//   surebets:     { arbs: ArbsDto[], bets: BetDto[], total, total_by_filter, limit }
+//   (the live API sends total_by_filter; the OpenAPI spec calls it totalByFilter)
 //   valuebets V2: { valuebets: ValuebetV2Dto[], events: {id: BookmakerEventDto}, limit }
 // Records that break the spec are counted, not guessed at.
 import { PINNACLE_ID } from './entities.js';
@@ -88,7 +89,10 @@ export function normalizeArbs(body, mode) {
       },
     });
   }
-  return { items, received: arbs.length, duplicates, invalid, totalByFilter: num(body?.totalByFilter), total: num(body?.total) };
+  // Some accounts get total_by_filter = 0 even with results in the page: then it is unknown, not zero.
+  let totalByFilter = num(body?.total_by_filter ?? body?.totalByFilter);
+  if (totalByFilter === 0 && arbs.length > 0) totalByFilter = null;
+  return { items, received: arbs.length, duplicates, invalid, totalByFilter, total: num(body?.total), limit: num(body?.limit) };
 }
 
 export function normalizeValuebetsV2(body, mode) {
@@ -159,7 +163,7 @@ export function normalizeValuebetsV2(body, mode) {
       },
     });
   }
-  return { items, received: list.length, duplicates, invalid, totalByFilter: null, total: null };
+  return { items, received: list.length, duplicates, invalid, totalByFilter: null, total: null, limit: num(body?.limit) };
 }
 
 export function normalize(kind, body, mode) {

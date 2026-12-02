@@ -168,7 +168,9 @@ export class Poller {
         for (const x of it.excludeIds) exclude.add(x);
       }
       if (seq === 0 && norm.totalByFilter !== null) totalByFilter = norm.totalByFilter;
-      const pageFull = norm.received >= feed.perPage;
+      // BetBurger may return fewer results per request than per_page (its `limit`).
+      const pageSize = norm.limit > 0 ? Math.min(feed.perPage, norm.limit) : feed.perPage;
+      const pageFull = norm.received >= pageSize;
       const moreByTotal = totalByFilter !== null && seen.size < totalByFilter;
       const fullPage = pageFull || moreByTotal;
       this.store.recordPoll({

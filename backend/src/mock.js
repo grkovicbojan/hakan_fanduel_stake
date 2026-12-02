@@ -108,7 +108,7 @@ class World {
         survival_probability: round2(rand(0.3, 0.95)),
       };
     });
-    return { limit: perPage, total: all.length + 500, totalByFilter: visible.length, arbs, bets, maxPercent: all[0]?.percent ?? 0 };
+    return { limit: perPage, total: all.length + 500, total_by_filter: visible.length, arbs, bets, max_percent: all[0]?.percent ?? 0 };
   }
 
   valuebetResponse(perPage, excluded) {

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { api } from '../api.js';
+import DataTable from '../DataTable.jsx';
 import { ago, bytes, duration, int, utc } from '../format.js';
 
 const TOKEN_TEXT = {
@@ -36,6 +37,30 @@ function TokenForm({ status, refresh }) {
     </form>
   );
 }
+
+const resultText = s => (s.lastStatus === 'error' ? s.lastError : s.lastStatus ? `OK (${s.lastRequests} request${s.lastRequests === 1 ? '' : 's'})` : '');
+const completeText = s => (s.lastComplete == null || s.lastStatus === 'error' ? '' : s.lastComplete ? 'yes' : 'no, more existed');
+
+const feedColumns = serverTime => [
+  { key: 'label', label: 'Feed' },
+  { key: 'enabled', label: 'On', text: f => (f.enabled ? 'yes' : 'no') },
+  { key: 'filterIds', label: 'Filter IDs', value: f => f.filterIds.join(', '), render: f => f.filterIds.join(', ') || '–' },
+  { key: 'last', label: 'Last search', value: f => f.state?.lastCycleMs, render: f => (f.state?.lastCycleMs ? ago(f.state.lastCycleMs, serverTime) : '–') },
+  { key: 'result', label: 'Result', value: f => resultText(f.state ?? {}), render: f => resultText(f.state ?? {}) || '–',
+    className: f => (f.state?.lastStatus === 'error' ? 'bad-text' : '') },
+  { key: 'received', label: 'Received / BetBurger total', value: f => f.state?.lastUnique,
+    render: f => `${f.state?.lastUnique ?? '–'}${f.state?.lastTotalByFilter != null ? ` / ${f.state.lastTotalByFilter}` : ''}` },
+  { key: 'complete', label: 'Complete', value: f => completeText(f.state ?? {}), render: f => completeText(f.state ?? {}) || '–',
+    className: f => (completeText(f.state ?? {}).startsWith('no') ? 'warn-text' : '') },
+  { key: 'next', label: 'Next in (s)', value: f => (f.enabled && f.state?.nextDueInMs != null ? f.state.nextDueInMs / 1000 : null),
+    render: f => (f.enabled ? duration(f.state?.nextDueInMs) : '–') },
+];
+
+const EVENT_COLUMNS = [
+  { key: 'atMs', label: 'Time', text: e => utc(e.atMs) },
+  { key: 'level', label: 'Level' },
+  { key: 'message', label: 'Message' },
+];
 
 export default function Status({ status, refresh }) {
   if (!status) return <p className="muted">Loading…</p>;
@@ -77,32 +102,7 @@ export default function Status({ status, refresh }) {
 
       <section className="card">
         <h2>Feeds</h2>
-        <table>
-          <thead>
-            <tr><th>Feed</th><th>On</th><th>Filter IDs</th><th>Last search</th><th>Result</th><th>Received / BetBurger total</th><th>Complete</th><th>Next in</th></tr>
-          </thead>
-          <tbody>
-            {status.feeds.map(f => {
-              const s = f.state ?? {};
-              return (
-                <tr key={f.id}>
-                  <td>{f.label}</td>
-                  <td>{f.enabled ? 'yes' : 'no'}</td>
-                  <td>{f.filterIds.join(', ') || '–'}</td>
-                  <td>{s.lastCycleMs ? ago(s.lastCycleMs, status.serverTime) : '–'}</td>
-                  <td className={s.lastStatus === 'error' ? 'bad-text' : ''}>
-                    {s.lastStatus === 'error' ? s.lastError : s.lastStatus ? `OK (${s.lastRequests} request${s.lastRequests === 1 ? '' : 's'})` : '–'}
-                  </td>
-                  <td>{s.lastUnique ?? '–'}{s.lastTotalByFilter != null ? ` / ${s.lastTotalByFilter}` : ''}</td>
-                  <td>
-                    {s.lastComplete == null || s.lastStatus === 'error' ? '–' : s.lastComplete ? 'yes' : <span className="warn-text">no, more existed</span>}
-                  </td>
-                  <td>{f.enabled ? duration(s.nextDueInMs) : '–'}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <DataTable rows={status.feeds} rowKey={f => f.id} columns={feedColumns(status.serverTime)} />
       </section>
 
       <section className="card">
@@ -115,11 +115,7 @@ export default function Status({ status, refresh }) {
 
       <section className="card">
         <h2>Recent events</h2>
-        <ul className="events">
-          {status.events.map((e, i) => (
-            <li key={i} className={e.level}><span className="muted">{utc(e.atMs)}</span> {e.message}</li>
-          ))}
-        </ul>
+        <DataTable rows={status.events} pageSize={10} rowClass={e => `event ${e.level}`} columns={EVENT_COLUMNS} />
       </section>
     </>
   );

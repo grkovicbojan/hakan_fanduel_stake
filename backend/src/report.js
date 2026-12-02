@@ -81,9 +81,9 @@ function feedReport(db, feed, fromMs, toMs) {
     opportunities: {
       unique: opps.length,
       perHour: opps.length / hours,
-      bySport: topCounts(opps.map(o => sportName(o.sport_id))),
-      byMarket: topCounts(opps.map(o => o.market_label)),
-      byBookmaker: topCounts(opps.map(o => bookmakerName(o.target_bk))),
+      bySport: topCounts(opps.map(o => sportName(o.sport_id)), Infinity),
+      byMarket: topCounts(opps.map(o => o.market_label), Infinity),
+      byBookmaker: topCounts(opps.map(o => bookmakerName(o.target_bk)), Infinity),
       percentAtFirstSight: stats(opps.map(o => o.percent_first)),
       percentMax: stats(opps.map(o => o.percent_max)),
       reappeared: opps.filter(o => o.reappeared > 0).length,
@@ -134,7 +134,7 @@ export function buildReport({ db, feeds, fromMs, toMs, meta }) {
     meta,
     feeds: feeds.map(f => feedReport(db, f, fromMs, toMs)),
     spotChecks: spotCheckReport(db, fromMs, toMs),
-    events: db.prepare('SELECT at_ms, level, message FROM events_log WHERE at_ms BETWEEN ? AND ? AND level != ? ORDER BY at_ms DESC LIMIT 200')
+    events: db.prepare('SELECT at_ms, level, message FROM events_log WHERE at_ms BETWEEN ? AND ? AND level != ? ORDER BY at_ms DESC LIMIT 1000')
       .all(fromMs, toMs, 'debug').map(e => ({ at: iso(e.at_ms), level: e.level, message: e.message })),
     definitions: DEFINITIONS,
   };

@@ -59,7 +59,21 @@ th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line
 th { font-size: 12px; color: var(--muted); font-weight: 600; white-space: nowrap; }
 tbody tr:hover { background: #fafbfc; }
 tr.selected { background: var(--info-bg); }
-.scroll { overflow-x: auto; }
+tr.clickable { cursor: pointer; }
+.scroll { overflow-x: auto; margin-bottom: 8px; }
+
+/* Sortable, filterable tables (DataTable.jsx) */
+.th-sort { background: none; border: 0; padding: 0; font: inherit; color: inherit; font-weight: 600; white-space: nowrap; }
+.th-sort .arrow { color: #a0a7b4; }
+th[aria-sort] .th-sort .arrow { color: var(--accent); }
+tr.filters th { padding: 0 8px 6px; }
+tr.filters input { width: 100%; min-width: 60px; padding: 3px 6px; font-size: 12px; font-weight: 400; }
+.pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 8px 0 0; }
+.pager .pages { display: flex; align-items: center; gap: 6px; }
+.pager button:not(.link), .pager select { padding: 3px 8px; font-size: 12px; }
+button.link { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; font-size: inherit; }
+tr.event.error td { color: var(--bad); }
+tr.event.warn td { color: var(--warn); }
 
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-bottom: 12px; }
 .kpis > div { background: var(--bg); border-radius: 6px; padding: 10px 12px; }
@@ -70,11 +84,6 @@ tr.selected { background: var(--info-bg); }
 .small { font-size: 12px; }
 .bad-text { color: var(--bad); }
 .warn-text { color: var(--warn); }
-.events { list-style: none; padding: 0; margin: 0; max-height: 320px; overflow-y: auto; }
-.events li { padding: 3px 0; border-bottom: 1px solid var(--line); }
-.events li.error { color: var(--bad); }
-.events li.warn { color: var(--warn); }
-.top { margin: 0; padding-left: 20px; }
 pre { background: var(--bg); padding: 10px; overflow-x: auto; font-size: 12px; }
 dt { font-weight: 600; margin-top: 8px; }
 dd { margin: 2px 0 0; color: var(--muted); }

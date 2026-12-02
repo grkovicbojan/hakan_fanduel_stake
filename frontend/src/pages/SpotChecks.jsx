@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.js';
+import DataTable from '../DataTable.jsx';
 import { fairPrice, odds, pct, utc } from '../format.js';
 
 const EXPECTED = {
@@ -12,6 +13,26 @@ const blank = () => ({
   mode: 'prematch', sport: '', event: '', market: '', pinnacleOdds: '', pinnacleOtherOdds: '', softBookmaker: 'Stoiximan',
   softOdds: '', found: '', opportunityKey: '', note: '', checkedLocal: '',
 });
+
+const CANDIDATE_COLUMNS = [
+  { key: 'eventName', label: 'Event' },
+  { key: 'market', label: 'Market' },
+  { key: 'target', label: 'Bookmaker', value: o => o.targetOdds, text: o => `${o.targetBookmaker} ${odds(o.targetOdds)}` },
+  { key: 'reference', label: 'Reference', value: o => o.referenceOdds, text: o => `${o.referenceBookmaker} ${odds(o.referenceOdds)}` },
+  { key: 'firstSeenMs', label: 'Seen', text: o => `${utc(o.firstSeenMs)} → ${utc(o.lastSeenMs)}` },
+];
+
+const CHECK_COLUMNS = [
+  { key: 'checked_ms', label: 'Checked', text: c => utc(c.checked_ms) },
+  { key: 'event', label: 'Event', text: c => `${c.event} ${c.sport} ${c.mode}`,
+    render: c => <>{c.event}<div className="muted small">{c.sport} · {c.mode}</div></> },
+  { key: 'market', label: 'Market' },
+  { key: 'pinnacle_odds', label: 'Pinnacle', text: c => [c.pinnacle_odds, ...c.pinnacleOtherOdds].map(odds).join(' / ') },
+  { key: 'fairOdds', label: 'Fair', text: c => odds(c.fairOdds) },
+  { key: 'soft', label: 'Bookmaker', value: c => c.soft_odds, text: c => `${c.soft_bookmaker} ${odds(c.soft_odds)}` },
+  { key: 'expected', label: 'Expected', value: c => EXPECTED[c.expected] ?? c.expected },
+  { key: 'found', label: 'Shown?', className: c => (c.expected === 'valuebet' && c.found === 'no' ? 'bad-text' : '') },
+];
 
 const numbers = s => String(s).split(/[\s,;]+/).filter(Boolean).map(Number);
 
@@ -104,43 +125,17 @@ export default function SpotChecks() {
         {candidates && (
           <div className="scroll">
             <p className="small muted">{candidates.length} received within 10 minutes of the check time{form.event ? ` matching "${form.event}"` : ''}:</p>
-            <table>
-              <tbody>
-                {candidates.map(o => (
-                  <tr key={o.key}>
-                    <td>{o.eventName}</td><td>{o.market}</td><td>{o.targetBookmaker} {odds(o.targetOdds)}</td>
-                    <td>{o.referenceBookmaker} {odds(o.referenceOdds)}</td><td>{utc(o.firstSeenMs)} → {utc(o.lastSeenMs)}</td>
-                    <td><button type="button" onClick={() => setForm({ ...form, found: 'yes', opportunityKey: o.key })}>This one</button></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <DataTable rows={candidates} rowKey={o => o.key} empty="Nothing received around that time." columns={[...CANDIDATE_COLUMNS,
+              { key: 'pick', label: '', sort: false, filter: false,
+                render: o => <button type="button" onClick={() => setForm({ ...form, found: 'yes', opportunityKey: o.key })}>This one</button> }]} />
           </div>
         )}
       </section>
 
       <section className="card">
         <h2>Spot checks ({items.length})</h2>
-        <div className="scroll">
-          <table>
-            <thead><tr><th>Checked</th><th>Event</th><th>Market</th><th>Pinnacle</th><th>Fair</th><th>Bookmaker</th><th>Expected</th><th>Shown?</th><th></th></tr></thead>
-            <tbody>
-              {items.map(s => (
-                <tr key={s.id}>
-                  <td>{utc(s.checked_ms)}</td>
-                  <td>{s.event}<div className="muted small">{s.sport} · {s.mode}</div></td>
-                  <td>{s.market}</td>
-                  <td>{odds(s.pinnacle_odds)} / {s.pinnacleOtherOdds.map(odds).join(' / ')}</td>
-                  <td>{odds(s.fairOdds)}</td>
-                  <td>{s.soft_bookmaker} {odds(s.soft_odds)}</td>
-                  <td>{EXPECTED[s.expected]}</td>
-                  <td className={s.expected === 'valuebet' && s.found === 'no' ? 'bad-text' : ''}>{s.found}</td>
-                  <td><button onClick={() => remove(s.id)}>Delete</button></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <DataTable rows={items} rowKey={c => c.id} empty="No spot checks yet." columns={[...CHECK_COLUMNS,
+          { key: 'delete', label: '', sort: false, filter: false, render: c => <button onClick={() => remove(c.id)}>Delete</button> }]} />
       </section>
     </>
   );

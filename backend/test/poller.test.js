@@ -16,7 +16,7 @@ const bets = softBet => [
   { id: softBet, bookmaker_id: 76, koef: 2.05, market_and_bet_type: 19, market_and_bet_type_param: 2.5 },
   { id: `pin-${softBet}`, bookmaker_id: 1, koef: 2.0, market_and_bet_type: 20, market_and_bet_type_param: 2.5 },
 ];
-const page = (ids, totalByFilter) => ({ totalByFilter, arbs: ids.map(i => arb(`a${i}`, `s${i}`)), bets: ids.flatMap(i => bets(`s${i}`)) });
+const page = (ids, total, limit) => ({ total_by_filter: total, limit, arbs: ids.map(i => arb(`a${i}`, `s${i}`)), bets: ids.flatMap(i => bets(`s${i}`)) });
 
 function setup(responses) {
   const db = openDb(':memory:');
@@ -53,6 +53,18 @@ test('a full page triggers a follow-up with excluded_bets[]; a complete cycle ma
   const gone = db.prepare('SELECT bb_id FROM opportunities WHERE gone_ms IS NOT NULL ORDER BY bb_id').all().map(r => r.bb_id);
   assert.deepEqual(gone, ['a3', 'a4', 'a5']);
   assert.equal(db.prepare('SELECT seen_polls FROM opportunities WHERE bb_id = ?').get('a1').seen_polls, 2);
+});
+
+test("a page is full at BetBurger's own limit when it is below per_page", async () => {
+  const { db, poller, calls, feed } = setup([
+    { json: page([1, 2], undefined, 2) },
+    { json: page([3], undefined, 2) },
+  ]);
+  await poller.runCycle(feed);
+  assert.equal(calls.length, 2);
+  const c = db.prepare('SELECT * FROM cycles').get();
+  assert.equal(c.complete, 1);
+  assert.equal(c.unique_items, 3);
 });
 
 test('an incomplete cycle does not mark anything gone', async () => {

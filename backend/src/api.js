@@ -79,7 +79,7 @@ export function apiRouter({ db, store, poller, config, clock }) {
   r.get('/status', route((req, res) => {
     const counts = db.prepare(`SELECT (SELECT COUNT(*) FROM polls) AS polls, (SELECT COUNT(*) FROM opportunities) AS opportunities,
       (SELECT COUNT(*) FROM spot_checks) AS spotChecks, (SELECT MIN(sent_ms) FROM polls) AS firstPollMs`).get();
-    const events = db.prepare('SELECT at_ms, level, message FROM events_log ORDER BY id DESC LIMIT 30').all();
+    const events = db.prepare('SELECT at_ms, level, message FROM events_log ORDER BY id DESC LIMIT 200').all();
     res.json({
       mock: config.mock,
       serverTime: Date.now(),

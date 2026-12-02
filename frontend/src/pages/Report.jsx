@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, exportUrl } from '../api.js';
+import DataTable from '../DataTable.jsx';
 import { int, pct, seconds, share, utc } from '../format.js';
 
 const PRESETS = [
@@ -11,23 +12,36 @@ const PRESETS = [
 
 const ms = x => (x == null ? '–' : `${Math.round(x)} ms`);
 
-function Stats({ label, s, fmt }) {
-  if (!s || !s.count) return <tr><td>{label}</td><td colSpan={6} className="muted">not measured</td></tr>;
-  return (
-    <tr>
-      <td>{label}</td><td>{int(s.count)}</td><td>{fmt(s.avg)}</td><td>{fmt(s.p50)}</td><td>{fmt(s.p95)}</td><td>{fmt(s.p99)}</td><td>{fmt(s.max)}</td>
-    </tr>
-  );
-}
+// One row per measure. Each row keeps its own unit (ms, seconds, %).
+const statCell = k => ({ key: k, value: r => r.s?.[k], text: r => (r.s?.count ? r.fmt(r.s[k]) : '–') });
+const STAT_COLUMNS = [
+  { key: 'label', label: 'Measure' },
+  { key: 'count', label: 'Count', value: r => r.s?.count ?? null, text: r => (r.s?.count ? int(r.s.count) : 'not measured') },
+  { ...statCell('avg'), label: 'Average' },
+  { ...statCell('p50'), label: 'Median' },
+  { ...statCell('p95'), label: 'P95' },
+  { ...statCell('p99'), label: 'P99' },
+  { ...statCell('max'), label: 'Max' },
+];
+
+const TOP_COLUMNS = [{ key: 'name', label: 'Name' }, { key: 'count', label: 'Count' }];
 
 function Top({ title, list }) {
   return (
     <div>
       <h4>{title}</h4>
-      <ol className="top">{list.map(x => <li key={x.name}>{x.name} <span className="muted">{x.count}</span></li>)}</ol>
+      <DataTable rows={list} rowKey={x => x.name} columns={TOP_COLUMNS} pageSize={10} />
     </div>
   );
 }
+
+const GAP_COLUMNS = [
+  { key: 'from', label: 'From' },
+  { key: 'to', label: 'To' },
+  { key: 'seconds', label: 'Length (s)', text: g => seconds(g.seconds) },
+];
+
+const EVENT_COLUMNS = [{ key: 'at', label: 'Time' }, { key: 'level', label: 'Level' }, { key: 'message', label: 'Message' }];
 
 function Feed({ f }) {
   if (!f.requests.total) return <section className="card"><h3>{f.label}</h3><p className="muted">No requests in this period.</p></section>;
@@ -40,17 +54,14 @@ function Feed({ f }) {
         <div><b>{int(f.opportunities.unique)}</b><span>opportunities ({f.opportunities.perHour.toFixed(1)}/hour)</span></div>
         <div><b>{share(f.availability.coveredShare)}</b><span>time without gaps ({f.availability.gapCount} gaps)</span></div>
       </div>
-      <table>
-        <thead><tr><th>Measure</th><th>Count</th><th>Average</th><th>Median</th><th>P95</th><th>P99</th><th>Max</th></tr></thead>
-        <tbody>
-          <Stats label="API response time" s={f.responseTimeMs} fmt={ms} />
-          <Stats label="Age when first received (since BetBurger created it)" s={f.timing.ageAtFirstSightSec} fmt={seconds} />
-          <Stats label="Time since BetBurger's last update, when first received" s={f.timing.freshnessAtFirstSightSec} fmt={seconds} />
-          <Stats label="Observed lifetime (confirmed gone)" s={f.timing.lifetimeSec} fmt={seconds} />
-          <Stats label="Percent when first seen" s={f.opportunities.percentAtFirstSight} fmt={x => pct(x)} />
-          <Stats label="Missing per incomplete search (BetBurger total minus received)" s={f.cycles.knownMissingPerIncompleteCycle} fmt={int} />
-        </tbody>
-      </table>
+      <DataTable rows={[
+        { label: 'API response time', s: f.responseTimeMs, fmt: ms },
+        { label: 'Age when first received (since BetBurger created it)', s: f.timing.ageAtFirstSightSec, fmt: seconds },
+        { label: "Time since BetBurger's last update, when first received", s: f.timing.freshnessAtFirstSightSec, fmt: seconds },
+        { label: 'Observed lifetime (confirmed gone)', s: f.timing.lifetimeSec, fmt: seconds },
+        { label: 'Percent when first seen', s: f.opportunities.percentAtFirstSight, fmt: x => pct(x) },
+        { label: 'Missing per incomplete search (BetBurger total minus received)', s: f.cycles.knownMissingPerIncompleteCycle, fmt: int },
+      ]} rowKey={r => r.label} columns={STAT_COLUMNS} />
       <p className="small">
         Follow-up requests: {int(f.cycles.followUpRequests)}, which brought {int(f.cycles.followUpNewItems)} new and{' '}
         {int(f.cycles.followUpRepeats)} repeated items · seen in one request only: {int(f.timing.seenOnce)} ({share(f.timing.seenOnceShare)} of confirmed gone) ·
@@ -68,7 +79,7 @@ function Feed({ f }) {
       {f.availability.gaps.length > 0 && (
         <details>
           <summary>Gaps longer than {f.availability.gapThresholdSec} s ({f.availability.gapCount})</summary>
-          <ul>{f.availability.gaps.map(g => <li key={g.from}>{g.from} → {g.to} ({seconds(g.seconds)})</li>)}</ul>
+          <DataTable rows={f.availability.gaps} rowKey={g => g.from} columns={GAP_COLUMNS} />
         </details>
       )}
     </section>
@@ -146,7 +157,7 @@ export default function Report() {
             </details>
             <details>
               <summary>Events in this period ({report.events.length})</summary>
-              <ul className="events">{report.events.map((e, i) => <li key={i} className={e.level}><span className="muted">{e.at}</span> {e.message}</li>)}</ul>
+              <DataTable rows={report.events} rowClass={e => `event ${e.level}`} columns={EVENT_COLUMNS} />
             </details>
           </section>
         </>

@@ -30,7 +30,7 @@ test('market labels fill in the line and period', () => {
 });
 
 const arbBody = {
-  totalByFilter: 2,
+  total_by_filter: 2,
   total: 900,
   arbs: [
     { id: 'a1', percent: 3.73, bet1_id: 'b-soft', bet2_id: 'b-pin', sport_id: 7, name: 'Real - Barca', league: 'LaLiga', created_at: '1764000000', updated_at: 1764000005 },
@@ -50,6 +50,7 @@ test('surebets: legs joined, Pinnacle as reference, duplicates and broken record
   assert.equal(n.duplicates, 1);
   assert.equal(n.invalid, 1);
   assert.equal(n.totalByFilter, 2);
+  assert.equal(normalizeArbs({ ...arbBody, total_by_filter: 0 }, 'prematch').totalByFilter, null, 'zero with results means unknown');
   const it = n.items[0];
   assert.equal(it.key, 'prematch:arb:a1');
   assert.equal(it.targetBk, 76);

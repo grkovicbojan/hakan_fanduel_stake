@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api.js';
+import DataTable from '../DataTable.jsx';
 
 const list = v => (Array.isArray(v) ? v.join(', ') : v);
 
@@ -51,32 +52,22 @@ export default function Settings({ refresh }) {
           IDs: Pinnacle 1, Stoiximan 76, BetanoPE 729, BetanoPT 798.
         </p>
         <BookmakerLookup />
-        <div className="scroll">
-          <table className="form-table">
-            <thead>
-              <tr><th>Feed</th><th>On</th><th>BetBurger filter IDs</th><th>Bookmakers</th><th>Market types (1–10)</th><th>Every (s)</th><th>Per request (≤30)</th><th>Follow-ups</th><th>Sort</th></tr>
-            </thead>
-            <tbody>
-              {data.feeds.map(f => (
-                <tr key={f.id}>
-                  <td>{f.label}</td>
-                  <td><input type="checkbox" checked={f.enabled} onChange={e => setFeed(f.id, 'enabled', e.target.checked)} /></td>
-                  <td><input value={f.filterIds} onChange={e => setFeed(f.id, 'filterIds', e.target.value)} placeholder="e.g. 123456" /></td>
-                  <td><input value={f.bookmakers} onChange={e => setFeed(f.id, 'bookmakers', e.target.value)} placeholder="from filter" /></td>
-                  <td><input value={f.eventArbTypes} onChange={e => setFeed(f.id, 'eventArbTypes', e.target.value)} placeholder="all" /></td>
-                  <td><input type="number" min="1" value={f.intervalSec} onChange={e => setFeed(f.id, 'intervalSec', e.target.value)} /></td>
-                  <td><input type="number" min="1" max="30" value={f.perPage} onChange={e => setFeed(f.id, 'perPage', e.target.value)} /></td>
-                  <td><input type="number" min="0" max="10" value={f.followUps} onChange={e => setFeed(f.id, 'followUps', e.target.value)} /></td>
-                  <td>
-                    <select value={f.sortBy} onChange={e => setFeed(f.id, 'sortBy', e.target.value)}>
-                      {data.sorts[f.kind].map(s => <option key={s}>{s}</option>)}
-                    </select>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <DataTable rows={data.feeds} rowKey={f => f.id} className="form-table" columns={[
+          { key: 'label', label: 'Feed' },
+          { key: 'enabled', label: 'On', text: f => (f.enabled ? 'yes' : 'no'),
+            render: f => <input type="checkbox" checked={f.enabled} onChange={e => setFeed(f.id, 'enabled', e.target.checked)} /> },
+          { key: 'filterIds', label: 'BetBurger filter IDs', render: f => <input value={f.filterIds} onChange={e => setFeed(f.id, 'filterIds', e.target.value)} placeholder="e.g. 123456" /> },
+          { key: 'bookmakers', label: 'Bookmakers', render: f => <input value={f.bookmakers} onChange={e => setFeed(f.id, 'bookmakers', e.target.value)} placeholder="from filter" /> },
+          { key: 'eventArbTypes', label: 'Market types (1–10)', render: f => <input value={f.eventArbTypes} onChange={e => setFeed(f.id, 'eventArbTypes', e.target.value)} placeholder="all" /> },
+          { key: 'intervalSec', label: 'Every (s)', value: f => Number(f.intervalSec),
+            render: f => <input type="number" min="1" value={f.intervalSec} onChange={e => setFeed(f.id, 'intervalSec', e.target.value)} /> },
+          { key: 'perPage', label: 'Per request (≤30)', value: f => Number(f.perPage),
+            render: f => <input type="number" min="1" max="30" value={f.perPage} onChange={e => setFeed(f.id, 'perPage', e.target.value)} /> },
+          { key: 'followUps', label: 'Follow-ups', value: f => Number(f.followUps),
+            render: f => <input type="number" min="0" max="10" value={f.followUps} onChange={e => setFeed(f.id, 'followUps', e.target.value)} /> },
+          { key: 'sortBy', label: 'Sort',
+            render: f => <select value={f.sortBy} onChange={e => setFeed(f.id, 'sortBy', e.target.value)}>{data.sorts[f.kind].map(x => <option key={x}>{x}</option>)}</select> },
+        ]} />
         <p className="muted small">
           Market types: 1 1X2, 2 Handicaps, 3 Totals, 4 Individual totals, 5 Statistics, 6 Additionals, 7 Game winner, 8 Corners, 9 Cards, 10 Players.
           Follow-ups: when a page comes back full, ask again excluding what was received (the API has no page parameter).
