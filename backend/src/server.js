@@ -30,6 +30,12 @@ export async function createApp({ config, db, fetchImpl }) {
   });
   app.use('/api', apiRouter({ db, store, poller, config, clock }));
 
+  // The old SportBet site (fanduel/). Its own server runs separately; this only serves its pages.
+  if (config.fanduelDist && fs.existsSync(path.join(config.fanduelDist, 'index.html'))) {
+    app.use('/fanduel', express.static(config.fanduelDist));
+    app.use('/fanduel', (req, res, next) => (req.method === 'GET' ? res.sendFile(path.join(config.fanduelDist, 'index.html')) : next()));
+  }
+
   if (fs.existsSync(path.join(config.frontendDist, 'index.html'))) {
     app.use(express.static(config.frontendDist));
     app.use((req, res, next) => (req.method === 'GET' && !req.path.startsWith('/api') ? res.sendFile(path.join(config.frontendDist, 'index.html')) : next()));

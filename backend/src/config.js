@@ -30,5 +30,7 @@ export function loadConfig(env = process.env) {
       rawRetentionDays: int(env.RAW_RETENTION_DAYS, 0),
     },
     frontendDist: path.resolve(BACKEND_DIR, '..', 'frontend', 'dist'),
+    // The old SportBet (FanDuel/Stake) site, a separate project in fanduel/, shown at /fanduel/.
+    fanduelDist: path.resolve(BACKEND_DIR, '..', 'fanduel', 'frontend', 'dist'),
   };
 }

@@ -60,6 +60,7 @@ export default function App() {
           {TABS.map(([id, label]) => (
             <button key={id} className={tab === id ? 'tab active' : 'tab'} onClick={() => setTab(id)}>{label}</button>
           ))}
+          <a className="tab" href="/fanduel/">FanDuel project</a>
         </nav>
       </header>
       <Banners status={status} error={error} />

@@ -29,6 +29,7 @@ header { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; margin-
 nav { display: flex; gap: 4px; flex-wrap: wrap; }
 .tab { background: transparent; border-color: transparent; }
 .tab.active { background: var(--card); border-color: var(--line); font-weight: 600; }
+a.tab { padding: 6px 10px; border: 1px solid transparent; border-radius: 6px; text-decoration: none; }
 
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin-bottom: 12px; }
 .banner { padding: 10px 14px; border-radius: 6px; margin-bottom: 8px; }

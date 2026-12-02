@@ -73,6 +73,22 @@ backend/   Express API, poller, PostgreSQL storage, mock BetBurger
   src/data/betburger-entities.json   bookmaker/sport/market names (npm --prefix backend run update-entities)
   test/              npm test
 frontend/  React UI (Vite)
+fanduel/   the old SportBet (FanDuel/Stake) project, a separate app; see below
+```
+
+## FanDuel project (`fanduel/`)
+
+The old SportBet project, as it was on 10 May 2026 (`ef0855d` on `main`, before SEO pages and Google
+Ads; the ads line is removed). It has no login. The BetBurger server shows its pages at `/fanduel/`
+(behind the same password), and the menu links to it. Its own server is pm2
+`start_hakan_fanduel_stake` (ports 4000/4001, reached as https://api.weienwong.online). It has its own
+`fanduel/.env` and uses the `sportbet` database.
+
+```bash
+cd fanduel
+npm ci
+npm run build:frontend      # pages + the extension download (menu: Extension)
+pm2 restart start_hakan_fanduel_stake
 ```
 
 The API reference is public: https://rest-api-pr.betburger.com/v3/api-docs (prematch) and
