@@ -41,7 +41,9 @@ the UI shows a "MOCK MODE" banner, every name says "Mock", and it uses its own d
 To keep it running: `pm2 start npm --name betburger-test -- start` (from this folder).
 
 To open it from another computer, either use an SSH tunnel (`ssh -L 4100:127.0.0.1:4100 server`) or put it
-behind nginx with HTTPS and set `APP_PASSWORD`. The server refuses to listen on a public address without a password.
+behind nginx with HTTPS and set `ADMIN_USER` and `ADMIN_PASSWORD` (the browser asks for both). The older
+`APP_PASSWORD` (any user name) is used only when those two are not set. The server refuses to listen on a
+public address without a login.
 
 ## Running the test
 
@@ -80,7 +82,8 @@ fanduel/   the old SportBet (FanDuel/Stake) project, a separate app; see below
 
 The old SportBet project, as it was on 10 May 2026 (`ef0855d` on `main`, before SEO pages and Google
 Ads; the ads line is removed). It has no login. The BetBurger server shows its pages at `/fanduel/`
-(behind the same password), and the menu links to it. Its own server is pm2
+(behind the same password). The menu "Fanduel Comparing" links to its two pages: **Sportsbook**
+(`/fanduel/`, FanDuel vs Stake) and **Tipico** (`/fanduel/tipico`, FanDuel vs Tipico by line). Its own server is pm2
 `start_hakan_fanduel_stake` (ports 4000/4001, reached as https://api.weienwong.online). It has its own
 `fanduel/.env` and uses the `sportbet` database.
 

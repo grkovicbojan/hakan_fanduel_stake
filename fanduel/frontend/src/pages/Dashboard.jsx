@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api.js";
-import { createDashboardSocket } from "../lib/ws.js";
 
 const PAGE_SIZE = 50;
 
@@ -153,13 +152,7 @@ export default function Dashboard() {
       api.getDashboard({ threshold: appliedThreshold }).then(applyPayload).catch(() => { });
     }, 5000);
     api.getDashboardWebsites().then(setWebsiteOverview).catch(() => { });
-    const socket = createDashboardSocket((payload) => {
-      applyPayload(payload);
-    }, appliedThreshold);
-    return () => {
-      window.clearInterval(pollId);
-      socket.close();
-    };
+    return () => window.clearInterval(pollId);
   }, [appliedThreshold]);
 
   useEffect(() => {
@@ -448,12 +441,12 @@ export default function Dashboard() {
             return (
               <tr
                 key={keyOf(row)}
-                style={isNewlyAddedRow(row) ? { backgroundColor: "rgba(255, 235, 120, 0.20)" } : undefined}
+                style={isNewlyAddedRow(row) ? { backgroundColor: "#fffaeb" } : undefined}
               >
                 <td>{up ? "🔼" : "🔽"}</td>
                 <td>{row.name}</td>
-                <td><a href={row.baseline_match_url} target="_blank" rel="noopener noreferrer" style={{ color: "#d6ecff" }}>Base Match Url</a></td>
-                <td><a href={row.comparison_match_url} target="_blank" rel="noopener noreferrer" style={{ color: "#d6ecff" }}>Compared Match Url</a></td>
+                <td><a href={row.baseline_match_url} target="_blank" rel="noopener noreferrer">Base Match Url</a></td>
+                <td><a href={row.comparison_match_url} target="_blank" rel="noopener noreferrer">Compared Match Url</a></td>
                 <td>{row.category}</td>
                 <td>{Number(row.arbitrage).toFixed(4)}</td>
                 <td>{formatRemainingToStart(row.start_time, nowMs)}</td>                <td>{Number(row.baseline_value).toFixed(2)}</td>

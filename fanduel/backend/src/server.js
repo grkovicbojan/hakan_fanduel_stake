@@ -14,6 +14,8 @@ import { createApiRouter } from "./routes/apiRouter.js";
 import { createDashboardRouter } from "./routes/dashboardRouter.js";
 import { createSettingRouter } from "./routes/settingRouter.js";
 import { createWsServer } from "./ws/createWsServer.js";
+import { createLinesRouter } from "./lines/router.js";
+import { ensureLineSchema } from "./lines/store.js";
 
 const app = express();
 app.use(cors());
@@ -27,6 +29,7 @@ app.use("/api", createApiRouter({ queue }));
 app.use("/setting", createSettingRouter());
 app.use("/dashboard", createDashboardRouter());
 app.use("/alert", createAlertRouter());
+app.use("/lines", createLinesRouter());
 
 app.use(async (error, req, res, next) => {
   void req;
@@ -39,6 +42,8 @@ app.use(async (error, req, res, next) => {
 async function start() {
   await pool.query("SELECT 1");
   logger.info("Database connected.");
+  // The line comparison must never stop the old dashboard from starting.
+  await ensureLineSchema().catch((error) => logger.error("Line tables could not be created", { error: error.message }));
 
   await workerPool.start();
   logger.info(`Worker pool started with ${workerCount} workers.`);

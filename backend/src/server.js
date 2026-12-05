@@ -1,15 +1,17 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import express from 'express';
 import { apiRouter } from './api.js';
-import { basicAuth, isLoopback } from './auth.js';
+import { basicAuth, isLoopback, loginChecker, pageAccess } from './auth.js';
 import { loadConfig } from './config.js';
 import { openDb } from './db.js';
 import { createMockRouter } from './mock.js';
 import { Poller } from './poller.js';
 import { Store } from './store.js';
+import { ALL_PAGES, Users } from './users.js';
 
 export async function createApp({ config, db, fetchImpl }) {
   const store = new Store(db);
@@ -23,12 +25,17 @@ export async function createApp({ config, db, fetchImpl }) {
   // The fake BetBurger API (mock mode only). Our own poller calls it.
   if (config.mock) app.use('/mock', createMockRouter({ errorRate: config.mockErrorRate }));
 
-  if (config.password) app.use(basicAuth(config.password));
+  const users = new Users(db);
+  if (config.login) app.use(basicAuth(loginChecker(config.login, users)));
+  // No login is only allowed on 127.0.0.1 (main() refuses otherwise): the local user is the admin.
+  else app.use((req, res, next) => { req.user = { name: 'local', isAdmin: true, pages: ALL_PAGES }; next(); });
+  app.use(pageAccess());
   app.use((req, res, next) => {
     res.set({ 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' });
     next();
   });
-  app.use('/api', apiRouter({ db, store, poller, config, clock }));
+  app.use('/fanduel-api', fanduelProxy(config.fanduelApiUrl));
+  app.use('/api', apiRouter({ db, store, poller, config, clock, users }));
 
   // The old SportBet site (fanduel/). Its own server runs separately; this only serves its pages.
   if (config.fanduelDist && fs.existsSync(path.join(config.fanduelDist, 'index.html'))) {
@@ -50,6 +57,25 @@ export async function createApp({ config, db, fetchImpl }) {
   return { app, store, poller, clock };
 }
 
+// Passes a request on to the FanDuel project's server, without the login header.
+function fanduelProxy(base) {
+  return (req, res) => {
+    const target = new URL(req.url, base);
+    const headers = { ...req.headers, host: target.host, 'x-forwarded-for': req.ip ?? '' };
+    delete headers.authorization;
+    delete headers.cookie;
+    const upstream = http.request(target, { method: req.method, headers }, up => {
+      res.writeHead(up.statusCode ?? 502, up.headers);
+      up.pipe(res);
+    });
+    upstream.on('error', () => {
+      if (res.headersSent) res.end();
+      else res.status(502).json({ error: 'The FanDuel server is not reachable.' });
+    });
+    req.pipe(upstream);
+  };
+}
+
 // The test report needs to say whether the server clock was synchronised.
 function checkClock(clock, store) {
   execFile('timedatectl', ['show', '-p', 'NTPSynchronized', '--value'], { timeout: 3000 }, (err, out) => {
@@ -61,8 +87,8 @@ function checkClock(clock, store) {
 
 async function main() {
   const config = loadConfig();
-  if (!isLoopback(config.host) && !config.password) {
-    console.error(`Refusing to listen on ${config.host} without APP_PASSWORD. Set it in .env, or use HOST=127.0.0.1.`);
+  if (!isLoopback(config.host) && !config.login) {
+    console.error(`Refusing to listen on ${config.host} without a login. Set ADMIN_USER and ADMIN_PASSWORD in .env, or use HOST=127.0.0.1.`);
     process.exit(1);
   }
   const db = await openDb(config.databaseUrl, config.dbSchema);

@@ -24,6 +24,10 @@ export const api = {
   addSpotCheck: body => call('POST', '/api/spot-checks', body),
   deleteSpotCheck: id => call('DELETE', `/api/spot-checks/${id}`),
   bookmakers: () => call('GET', '/api/entities/bookmakers'),
+  me: () => call('GET', '/api/me'),
+  users: () => call('GET', '/api/admin/users'),
+  saveUser: (name, body) => call('PUT', `/api/admin/users/${encodeURIComponent(name)}`, body),
+  deleteUser: name => call('DELETE', `/api/admin/users/${encodeURIComponent(name)}`),
 };
 
 export const exportUrl = (name, range) => `/api/export/${name}?${qs(range)}`;

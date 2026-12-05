@@ -4,6 +4,7 @@ import { upsertScrapedInfo } from "../db/scrapedRepo.js";
 import { findWebsiteByUrl, findWebsiteByUrlAny, ScrapeTypes } from "../db/websiteRepo.js";
 import { getUniqueMatchUrlsForWebsite } from "../db/matchRepo.js";
 import { isStakeHostUrl } from "../lib/stakeHosts.js";
+import { ingestFanduelScrape } from "../lines/router.js";
 
 export function createApiRouter({ queue }) {
   const router = express.Router();
@@ -33,6 +34,9 @@ export function createApiRouter({ queue }) {
       if (!record) {
         return res.json({ result: "invalid" });
       }
+
+      // Line comparison (Tipico page): its own tables; errors are logged there and never affect this reply.
+      if (type === "S") ingestFanduelScrape(url, data)?.catch(() => {});
 
       if (type === "M") {
         queue.push({ type: TaskTypes.EXTRACT_MAIN_WEBSITE, note: url });

@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
-    "migrate": "node src/db/migrate.js"
+    "migrate": "node src/db/migrate.js",
+    "test": "node --test test/*.test.js",
+    "test:db": "DB_NAME=sportbet_lines_test node --test --test-concurrency=1 test/db/*.test.js"
   },
   "dependencies": {
     "cors": "^2.8.5",

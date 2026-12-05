@@ -89,3 +89,21 @@ pre { background: var(--bg); padding: 10px; overflow-x: auto; font-size: 12px; }
 dt { font-weight: 600; margin-top: 8px; }
 dd { margin: 2px 0 0; color: var(--muted); }
 details { margin-top: 8px; }
+
+/* "Fanduel Comparing" menu: links to the separate FanDuel project at /fanduel/ */
+details.menu { position: relative; }
+details.menu > summary { list-style: none; cursor: pointer; padding: 6px 10px; border: 1px solid transparent; border-radius: 6px; }
+details.menu > summary::-webkit-details-marker { display: none; }
+details.menu > summary::after { content: ' ▾'; }
+details.menu[open] > summary { background: var(--card); border-color: var(--line); }
+details.menu .menu-items { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 160px;
+  display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 4px; }
+details.menu .menu-items a { padding: 6px 10px; border-radius: 4px; text-decoration: none; }
+details.menu .menu-items a:hover { background: var(--line); }
+
+/* Users page and header */
+header .who { margin-left: auto; }
+label.check { display: inline-flex; align-items: center; gap: 6px; margin-right: 16px; }
+td.actions { white-space: nowrap; }
+td.actions button + button { margin-left: 6px; }
+.bad-text { color: var(--bad); }

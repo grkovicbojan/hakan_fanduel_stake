@@ -128,6 +128,15 @@ CREATE TABLE IF NOT EXISTS events_log (
   message TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS events_time ON events_log(at_ms);
+
+-- Site users (the admin is in .env, not here). pages: which parts of the site the user may open.
+CREATE TABLE IF NOT EXISTS users (
+  name TEXT PRIMARY KEY,
+  password_hash TEXT,
+  pages TEXT[] NOT NULL DEFAULT '{}',
+  created_ms BIGINT NOT NULL,
+  updated_ms BIGINT NOT NULL
+);
 `;
 
 const SCHEMA_NAME = /^[a-z_][a-z0-9_]{0,62}$/;

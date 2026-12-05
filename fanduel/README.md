@@ -14,6 +14,30 @@ Fixes made on top of that version (2026-12-02):
 - `backend/src/extractors/stake.js`: Stake's game total ("Total (Incl. Overtime)") is saved as FanDuel's
   `AlternateTotalPoints`, so every game can be compared, not only player bets.
 
+## Tipico page: FanDuel vs Tipico by line (started 2026-12-05)
+
+The client's requirements: player points (main and alt lines), Double Double and Triple Double; three result
+types (better line with similar or higher odds, same line with higher odds); calculated opposite odds
+(× 1.07); and the full history of FanDuel's main line. Page: `/fanduel/tipico`. Code: `backend/src/lines/`.
+
+- **FanDuel:** every NBA game page the extension sends to `/api/scrape` is also read by
+  `lines/fanduelProps.js` ("Player Points", "<Player> - Alt Points", "Player Double Double",
+  "Player Triple Double"). The old tables and the old comparison are not changed.
+- **Storage:** new tables only, created on start: `line_games`, `line_odds` (current prices),
+  `line_odds_history` and `line_mainline_history` (append-only, never deleted).
+- **Opening line:** marked as the opening line only when the tool saw it appear on a game page it was already
+  watching (within 15 minutes). Otherwise the page says "first recorded".
+- **Active results:** a line counts only if it was on the latest complete page of its game, at most 10 minutes
+  old. Started games are hidden (start time from Stake's API, which this server already polls).
+- **Comparison rules:** `lines/compare.js`, pure functions.
+- **Tipico: not collected yet.** Tipico blocks this server (it is in Canada; Tipico shows "No Service").
+  Tipico's pages must be read from a German or Austrian connection. `ingestPage({ book: "tipico", ... })`
+  takes its rows once a Tipico reader exists.
+
+Tests: `cd backend && npm test` (rules and page reader, no database) and `npm run test:db`
+(saving and the API, against the separate database `sportbet_lines_test`; it refuses any database whose
+name doesn't end in `_test`).
+
 Monorepo with 3 parts:
 - `backend`: Express + TimescaleDB + Worker Threads + WebSocket
 - `frontend`: React + Vite dashboard/settings/alert pages

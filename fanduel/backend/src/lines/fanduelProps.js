@@ -1,0 +1,73 @@
+// Reads the player markets the client wants from a FanDuel NBA game page, as the extension sends it
+// (the market list, one <li> per market, accordions opened).
+//
+//   "Player Points"              main line, both sides: "Jayson Tatum, Over 25.5, -118 Odds"
+//   "Jayson Tatum - Alt Points"  alternative lines:     "Jayson Tatum - Alt Points, 14.5 Over, -3500 Odds"
+//   "Player Double Double"       yes only:              "Jayson Tatum, +124"
+//   "Player Triple Double"       yes only:              "Nikola Jokic, +150"
+//
+// Other markets on the page (rebounds, "25+ Points" milestones, quarters, …) are not read.
+import { americanToDecimal, decodeEntities, playerKey } from "./normalize.js";
+
+const HEADER = /aria-label="([^"]+)" role="button" aria-expanded="(?:true|false)"/;
+const PRICE = /aria-label="([^"]+)" role="button" aria-selected="(?:true|false)"/g;
+
+const MAIN = /^(.+), (Over|Under) (\d+(?:\.\d+)?), ([+-]?\d+|EVEN) Odds$/i;
+const ALT = /^(.+) - Alt Points, (\d+(?:\.\d+)?) (Over|Under), ([+-]?\d+|EVEN) Odds$/i;
+const YES = /^(.+), ([+-]?\d+|EVEN)$/i;
+const COMBOS = { "Player Double Double": "double_double", "Player Triple Double": "triple_double" };
+
+/**
+ * @returns {{ sections: string[], rows: Array<{ section: string, source: string, market: string, side: string,
+ *   line: number, odds: number, playerKey: string, playerName: string }> }}
+ * A section is listed only when it had at least one price, so a market that did not load is not taken as removed.
+ */
+export function parseFanduelProps(html) {
+  const rows = [];
+  const sections = new Set();
+  for (const chunk of String(html || "").split("<li>")) {
+    const head = chunk.match(HEADER);
+    if (!head) continue;
+    const title = decodeEntities(head[1]).trim();
+    const labels = [...chunk.matchAll(PRICE)].map((m) => decodeEntities(m[1]).trim());
+
+    if (title === "Player Points") {
+      for (const label of labels) {
+        const m = label.match(MAIN);
+        const odds = m && americanToDecimal(m[4]);
+        if (!odds) continue;
+        push("main", "main", "points", m[2], Number(m[3]), odds, m[1]);
+      }
+      continue;
+    }
+
+    const alt = title.match(/^(.+) - Alt Points$/);
+    if (alt) {
+      for (const label of labels) {
+        const m = label.match(ALT);
+        const odds = m && americanToDecimal(m[4]);
+        if (!odds || m[1] !== alt[1]) continue;
+        push(`alt:${playerKey(m[1])}`, "alt", "points", m[3], Number(m[2]), odds, m[1]);
+      }
+      continue;
+    }
+
+    const combo = COMBOS[title];
+    if (combo) {
+      for (const label of labels) {
+        const m = label.match(YES);
+        const odds = m && americanToDecimal(m[2]);
+        if (!odds) continue;
+        push(combo, "combo", combo, "yes", 0, odds, m[1]);
+      }
+    }
+  }
+  return { sections: [...sections], rows };
+
+  function push(section, source, market, side, line, odds, name) {
+    const key = playerKey(name);
+    if (!key) return;
+    sections.add(section);
+    rows.push({ section, source, market, side: side.toLowerCase(), line, odds, playerKey: key, playerName: name.trim() });
+  }
+}

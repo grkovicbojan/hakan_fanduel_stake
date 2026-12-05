@@ -1,0 +1,120 @@
+// Saving and reading lines against a real PostgreSQL database.
+// Run with: npm run test:db  (uses the database sportbet_lines_test; refuses any name not ending in _test).
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+
+const { env } = await import("../../src/config/env.js");
+if (!/_test$/.test(env.dbName)) throw new Error(`Refusing to run: database "${env.dbName}" does not end in _test`);
+const { pool } = await import("../../src/db/pool.js");
+const store = await import("../../src/lines/store.js");
+const { createLinesRouter } = await import("../../src/lines/router.js");
+const express = (await import("express")).default;
+
+const T0 = Date.now() - 5 * 60_000;
+const at = (min) => new Date(T0 + min * 60_000);
+const game = { book: "fanduel", gameId: "1", teamsKey: "bostonceltics-detroitpistons", gameName: "Boston Celtics @ Detroit Pistons", pageUrl: "https://x/1" };
+const row = (section, source, market, side, line, odds, name) => ({
+  section, source, market, side, line, odds, playerName: name, playerKey: name.toLowerCase().replace(/[^a-z]/g, "")
+});
+const mainA = (line, over, under) => [row("main", "main", "points", "over", line, over, "Al A"), row("main", "main", "points", "under", line, under, "Al A")];
+const page = (min, rows) => store.ingestPage({ ...game, at: at(min), sections: [...new Set(rows.map((r) => r.section))], rows });
+
+before(async () => {
+  await store.ensureLineSchema();
+  await pool.query("TRUNCATE line_games, line_odds, line_odds_history, line_mainline_history");
+  await pool.query("CREATE TABLE IF NOT EXISTS match_website_infos (name TEXT, url TEXT, start_time TIMESTAMPTZ)");
+  await pool.query("TRUNCATE match_website_infos");
+});
+after(() => pool.end());
+
+const events = async () =>
+  (await pool.query("SELECT player_key, side, line, source, event FROM line_odds_history ORDER BY id")).rows.map(
+    (r) => `${r.player_key} ${r.source} ${r.side} ${r.line} ${r.event}`
+  );
+const mainline = async (player) =>
+  (await pool.query("SELECT line, is_opening FROM line_mainline_history WHERE player_key = $1 ORDER BY at, id", [player])).rows;
+
+test("new, unchanged, moved, partial page, older page, moved back", async () => {
+  const altA = row("alt:ala", "alt", "points", "over", 20.5, 1.3, "Al A");
+  const ddA = row("double_double", "combo", "double_double", "yes", 0, 2.2, "Al A");
+
+  // 1) first page: everything new; Al A was already listed, so this is not the real opening line
+  assert.deepEqual(await page(0, [...mainA(24.5, 1.9, 1.9), altA, ddA]), { inserted: 4, changed: 0, gone: 0, mainlineChanges: 1 });
+  // 2) same prices again, plus Bo B appearing on a watched page → his first line is the opening line
+  const mainB = [row("main", "main", "points", "over", 10.5, 1.8, "Bo B"), row("main", "main", "points", "under", 10.5, 2.0, "Bo B")];
+  assert.deepEqual(await page(1, [...mainA(24.5, 1.9, 1.9), altA, ddA, ...mainB]), { inserted: 2, changed: 0, gone: 0, mainlineChanges: 1 });
+  assert.deepEqual(await mainline("ala"), [{ line: 24.5, is_opening: false }]);
+  assert.deepEqual(await mainline("bob"), [{ line: 10.5, is_opening: true }]);
+
+  // 3) Al A's line moves to 25.5, his whole alt market disappears, double double price changes.
+  //    The alt market is not on the page, so its line is not marked gone, but it is no longer active (checked below).
+  assert.deepEqual(await page(2, [...mainA(25.5, 1.85, 1.95), { ...ddA, odds: 2.4 }, ...mainB]), {
+    inserted: 2, changed: 1, gone: 2, mainlineChanges: 1
+  });
+  // 4) a page where the markets did not load: nothing is marked gone
+  assert.deepEqual(await page(3, []), { inserted: 0, changed: 0, gone: 0, mainlineChanges: 0 });
+  // 5) an older page arriving late is ignored
+  assert.deepEqual(await page(1.5, mainA(30.5, 2, 2)), { skipped: "older than the last saved page" });
+  // 6) back to 24.5: old rows come back, history keeps every step
+  assert.deepEqual(await page(4, [...mainA(24.5, 1.9, 1.9), { ...ddA, odds: 2.4 }, ...mainB]), {
+    inserted: 0, changed: 2, gone: 2, mainlineChanges: 1
+  });
+  assert.deepEqual((await mainline("ala")).map((r) => r.line), [24.5, 25.5, 24.5]);
+  assert.deepEqual(await events(), [
+    "ala main over 24.5 new", "ala main under 24.5 new", "ala alt over 20.5 new", "ala combo yes 0 new",
+    "bob main over 10.5 new", "bob main under 10.5 new",
+    "ala main over 25.5 new", "ala main under 25.5 new", "ala combo yes 0 change",
+    "ala main over 24.5 gone", "ala main under 24.5 gone",
+    "ala main over 24.5 back", "ala main under 24.5 back",
+    "ala main over 25.5 gone", "ala main under 25.5 gone"
+  ]);
+  const active = await store.activeLines();
+  assert.deepEqual(active.map((r) => `${r.player_key} ${r.side} ${r.line}`).sort(), [
+    "ala over 24.5", "ala under 24.5", "ala yes 0", "bob over 10.5", "bob under 10.5"
+  ]);
+});
+
+test("/lines/compare: FanDuel against Tipico, start time from Stake, started games hidden", async () => {
+  await store.ingestPage({
+    book: "tipico", gameId: "t1", teamsKey: game.teamsKey, gameName: "Detroit Pistons - Boston Celtics", pageUrl: "https://t/1", at: at(4),
+    sections: ["main", "double_double"],
+    rows: [
+      row("main", "main", "points", "over", 22.5, 1.85, "Al A"), // better line, similar odds → shown
+      row("main", "main", "points", "under", 26.5, 1.6, "Al A"), // better line, 0.30 lower → not shown
+      row("main", "main", "points", "over", 10.5, 1.85, "Bo B"), // same line, higher odds → shown
+      row("double_double", "combo", "double_double", "yes", 0, 2.5, "Al A") // higher → shown
+    ]
+  });
+  await pool.query("INSERT INTO match_website_infos VALUES ($1, 'https://stake.com/x', NOW() + INTERVAL '2 hours')", [game.teamsKey]);
+
+  const app = express().use("/lines", createLinesRouter());
+  const server = app.listen(0);
+  try {
+    const base = `http://127.0.0.1:${server.address().port}/lines`;
+    const body = await (await fetch(`${base}/compare?book=tipico`)).json();
+    const got = body.rows.map((r) => `${r.player} ${r.market} ${r.side} ${r.fdLine}→${r.otherLine} ${r.type}${r.fdCalculated ? " calc" : ""}`);
+    assert.deepEqual(got.slice(0, 1), ["Al A Player Points over 24.5→22.5 better_similar"]);
+    assert.ok(got.includes("Bo B Player Points over 10.5→10.5 same_higher"));
+    assert.ok(got.includes("Al A Double Double yes null→null combo_higher"));
+    assert.ok(!got.some((g) => g.includes("under 24.5→26.5")));
+    const a = body.rows[0];
+    assert.equal(a.openingLine, 24.5);
+    assert.equal(a.openingCaptured, false);
+    assert.equal(a.currentMainline, 24.5);
+    assert.equal(a.movement, 0);
+    assert.equal(a.mainlineEntries, 3);
+    assert.ok(a.startTime);
+
+    const hist = await (await fetch(`${base}/history?gameId=1&playerKey=ala`)).json();
+    assert.deepEqual(hist.rows.map((r) => r.line), [24.5, 25.5, 24.5]);
+    const mains = await (await fetch(`${base}/mainlines`)).json();
+    assert.deepEqual(mains.rows.map((r) => `${r.playerKey} ${r.openingLine} ${r.currentMainline} ${r.openingCaptured}`).sort(), [
+      "ala 24.5 24.5 false", "bob 10.5 10.5 true"
+    ]);
+
+    await pool.query("UPDATE match_website_infos SET start_time = NOW() - INTERVAL '1 minute'");
+    assert.equal((await (await fetch(`${base}/compare?book=tipico`)).json()).rows.length, 0);
+  } finally {
+    server.close();
+  }
+});

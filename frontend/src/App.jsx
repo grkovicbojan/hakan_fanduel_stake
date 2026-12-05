@@ -6,6 +6,7 @@ import Report from './pages/Report.jsx';
 import Settings from './pages/Settings.jsx';
 import SpotChecks from './pages/SpotChecks.jsx';
 import Status from './pages/Status.jsx';
+import Users from './pages/Users.jsx';
 
 const TABS = [
   ['status', 'Status'],
@@ -36,6 +37,10 @@ export default function App() {
   const [tab, setTab] = useState('status');
   const [status, setStatus] = useState(null);
   const [error, setError] = useState(null);
+  const [me, setMe] = useState(null);
+
+  useEffect(() => { api.me().then(setMe).catch(() => {}); }, []);
+  const may = page => !me || me.isAdmin || me.pages.includes(page);
 
   const refresh = useCallback(async () => {
     try {
@@ -60,8 +65,18 @@ export default function App() {
           {TABS.map(([id, label]) => (
             <button key={id} className={tab === id ? 'tab active' : 'tab'} onClick={() => setTab(id)}>{label}</button>
           ))}
-          <a className="tab" href="/fanduel/">FanDuel project</a>
+          {(may('fanduel-sportsbook') || may('fanduel-tipico')) && (
+            <details className="menu">
+              <summary className="tab">Fanduel Comparing</summary>
+              <div className="menu-items">
+                {may('fanduel-sportsbook') && <a href="/fanduel/">Sportsbook</a>}
+                {may('fanduel-tipico') && <a href="/fanduel/tipico">Tipico</a>}
+              </div>
+            </details>
+          )}
+          {me?.isAdmin && <button className={tab === 'users' ? 'tab active' : 'tab'} onClick={() => setTab('users')}>Users</button>}
         </nav>
+        {me && <span className="muted small who">Logged in as <b>{me.name}</b>{me.isAdmin ? ' (admin)' : ''}</span>}
       </header>
       <Banners status={status} error={error} />
       <main>
@@ -70,6 +85,7 @@ export default function App() {
         {tab === 'report' && <Report />}
         {tab === 'spot' && <SpotChecks />}
         {tab === 'settings' && <Settings refresh={refresh} />}
+        {tab === 'users' && me?.isAdmin && <Users />}
       </main>
     </div>
   );

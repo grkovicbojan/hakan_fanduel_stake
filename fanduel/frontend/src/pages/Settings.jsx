@@ -209,7 +209,7 @@ export default function Settings() {
         ). Enter one or more API keys (comma or newline separated) in <strong>API keys</strong> to spread rate
         limits. Optional env fallback: <code>STAKE_ODDS_API_KEY</code>.
       </p>
-      <div className="form-grid">
+      <div className="form-grid form-grid--sync">
         <label className="row">
           <span className="muted small">Sync NBA fixtures into match list for</span>
           <select
@@ -250,11 +250,13 @@ export default function Settings() {
         </select>
         <input
           type="number"
+          title="Scrape interval (seconds)"
           value={form.scrapeInterval}
           onChange={(e) => setForm({ ...form, scrapeInterval: Number(e.target.value) })}
         />
         <input
           type="number"
+          title="Refresh interval (seconds)"
           value={form.refreshInterval}
           onChange={(e) => setForm({ ...form, refreshInterval: Number(e.target.value) })}
         />
