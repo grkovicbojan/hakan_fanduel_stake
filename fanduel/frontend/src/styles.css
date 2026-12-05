@@ -722,3 +722,17 @@ button.website-pill[data-ok="false"] .status-dot,
     font-size: 12px;
   }
 }
+
+/* Extension page: source code of a file */
+pre.source {
+  margin: 0;
+  padding: 14px;
+  max-height: 70vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-family: var(--mono);
+  font-size: 12px;
+  background: var(--head);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}

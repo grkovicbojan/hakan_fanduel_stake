@@ -1,0 +1,17 @@
+const $ = (id) => document.getElementById(id);
+
+function show(state) {
+  $("dot").classList.toggle("on", Boolean(state.running));
+  $("status").textContent = state.running ? (state.busySince ? "Running (reading pages…)" : "Running") : "Stopped";
+  const r = state.lastRound;
+  $("last").textContent = r
+    ? `Last round ${new Date(r.endedAt).toLocaleTimeString()}: ${r.pages} of ${r.games} games, ${r.prices} prices, ${r.errors} errors.`
+    : "No round yet.";
+  $("log").textContent = (state.log ?? []).join("\n");
+}
+
+const send = (type) => chrome.runtime.sendMessage({ type }).then(show);
+$("start").addEventListener("click", () => send("start"));
+$("stop").addEventListener("click", () => send("stop"));
+send("status");
+setInterval(() => send("status"), 2000);

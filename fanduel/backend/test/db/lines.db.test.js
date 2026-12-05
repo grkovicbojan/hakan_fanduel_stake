@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
+process.env.TIPICO_COLLECTOR_KEY = "test-collector-key"; // before env.js loads .env (which does not override)
 const { env } = await import("../../src/config/env.js");
 if (!/_test$/.test(env.dbName)) throw new Error(`Refusing to run: database "${env.dbName}" does not end in _test`);
 const { pool } = await import("../../src/db/pool.js");
@@ -114,6 +115,44 @@ test("/lines/compare: FanDuel against Tipico, start time from Stake, started gam
 
     await pool.query("UPDATE match_website_infos SET start_time = NOW() - INTERVAL '1 minute'");
     assert.equal((await (await fetch(`${base}/compare?book=tipico`)).json()).rows.length, 0);
+  } finally {
+    server.close();
+  }
+});
+
+test("/lines/collect: key required, game list saved, a game's player prices saved", async () => {
+  const app = express().use(express.json({ limit: "20mb" })).use("/lines", createLinesRouter());
+  const server = app.listen(0);
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/lines/collect`;
+    const post = (body, key = "test-collector-key") =>
+      fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-collector-key": key }, body: JSON.stringify(body) });
+    const listUrl = "https://sports.tipico.de/de/alle/basketball/usa/nba";
+    const start = new Date(Date.now() + 3 * 3600_000).toISOString();
+    const ld = JSON.stringify([
+      { "@type": "SportsEvent", homeTeam: "Detroit Pistons", awayTeam: "Boston Celtics", startDate: start, url: "https://sports.tipico.de/de/event/734096310" },
+      { "@type": "SportsEvent", homeTeam: "Utah Jazz", awayTeam: "Milwaukee Bucks", startDate: "2020-01-01T00:00:00.000Z", url: "https://sports.tipico.de/de/event/2" }
+    ]);
+
+    assert.equal((await post({ kind: "list", url: listUrl, html: "" }, "wrong")).status, 401);
+    assert.equal((await post({ kind: "list", url: "https://example.com/", html: "" })).status, 400);
+    const list = await (await post({ kind: "list", url: listUrl, html: `<script type="application/ld+json">${ld}</script>` })).json();
+    assert.deepEqual(list.games, [{ url: "https://sports.tipico.de/de/event/734096310", name: "Boston Celtics @ Detroit Pistons", startTime: start }]);
+
+    const html =
+      `<div data-testid="spieler-collapsed"><div><div><span>Al A (Boston Celtics) Über/Unter 22,5 Punkte</span><span></span></div>` +
+      `<div><div data-testid="odds-row"><div>` +
+      `<button><div data-testid="market-column"><span><div title="+">+</div></span></div><div>1,85</div></button>` +
+      `<button><div data-testid="market-column"><span><div title="-">-</div></span></div><div>1,95</div></button>` +
+      `</div></div></div></div></div>`;
+    const game = await (await post({ kind: "game", url: "https://sports.tipico.de/de/event/734096310", html })).json();
+    assert.deepEqual([game.rows, game.inserted], [2, 2]);
+    const saved = await pool.query("SELECT teams_key, start_time FROM line_games WHERE book = 'tipico' AND game_id = '734096310'");
+    assert.equal(saved.rows[0].teams_key, "bostonceltics-detroitpistons");
+    assert.equal(saved.rows[0].start_time.toISOString(), start);
+    const odds = await pool.query("SELECT side, line, odds FROM line_odds WHERE book = 'tipico' AND game_id = '734096310' ORDER BY side");
+    assert.deepEqual(odds.rows, [{ side: "over", line: 22.5, odds: 1.85 }, { side: "under", line: 22.5, odds: 1.95 }]);
+    assert.equal((await post({ kind: "game", url: "https://sports.tipico.de/de/event/999", html: "" })).status, 409);
   } finally {
     server.close();
   }

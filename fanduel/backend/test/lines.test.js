@@ -124,3 +124,43 @@ test("names: players, teams and FanDuel game URLs", () => {
   });
   assert.equal(fanduelNbaGame("https://sportsbook.fanduel.com/navigation/nba"), null);
 });
+
+test("Tipico game list (JSON-LD) and player section (German labels, + / - / J buttons)", async () => {
+  const { parseTipicoGameList, parseTipicoPlayers, tipicoGameId } = await import("../src/lines/tipico.js");
+  const ld = JSON.stringify([
+    { "@type": "SportsEvent", homeTeam: "Detroit Pistons", awayTeam: "Boston Celtics", startDate: "2026-12-06T00:30:00.000Z", url: "https://sports.tipico.de/de/event/734096310?utm_source=x" },
+    { "@type": "SportsEvent", homeTeam: "LA Clippers", awayTeam: "Utah Jazz", startDate: "2026-12-07T03:00:00.000Z", url: "https://sports.tipico.de/de/event/1" }
+  ]);
+  const games = parseTipicoGameList(`<script type="application/ld+json">${ld}</script>`, "https://sports.tipico.de/de/alle/basketball/usa/nba");
+  assert.deepEqual(games.map((g) => [g.gameId, g.teamsKey, g.gameName, g.startTime, g.url]), [
+    ["734096310", "bostonceltics-detroitpistons", "Boston Celtics @ Detroit Pistons", "2026-12-06T00:30:00.000Z", "https://sports.tipico.de/de/event/734096310"],
+    ["1", "losangelesclippers-utahjazz", "Utah Jazz @ LA Clippers", "2026-12-07T03:00:00.000Z", "https://sports.tipico.de/de/event/1"]
+  ]);
+  assert.equal(tipicoGameId("https://sports.tipico.de/de/alle/basketball/usa/nba/event/734096310?t=match"), "734096310");
+
+  // Same shape as the real page (with and without class attributes, as the extension strips them).
+  const btn = (sign, odds, cls = "") => `<button type="button"${cls}><div data-testid="market-column"><span><div title="${sign}">${sign}</div></span></div><div${cls}>${odds}</div></button>`;
+  const locked = `<button type="button"><div><svg data-testid="locked-icon"></svg></div></button>`;
+  const market = (label, buttons, cls = "") =>
+    `<div><div><span${cls}>${label}</span><span></span></div><div${cls}><div data-testid="odds-row"${cls}><div>${buttons}</div></div></div></div>`;
+  const html =
+    `<div data-testid="spieler-collapsed"><div data-testid="market-grouping-category-header"><div>Spieler</div></div>` +
+    market("Jayson Tatum (Boston Celtics) Über/Unter 25,5 Punkte", btn("+", "1,75") + btn("-", "1,95"), ' class="x"') +
+    market("Isaiah Joe (Detroit Pistons) Über/Unter 15,5 Punkte", btn("+", "1,80") + locked) +
+    market("Jayson Tatum (Boston Celtics) 30+ Punkte", btn("J", "3,40")) +
+    market("Jayson Tatum (Boston Celtics) Double-Double im Spiel?", btn("J", "2,55") + btn("N", "1,45")) +
+    market("Nikola Joki&#x107; (Denver Nuggets) Triple-Double im Spiel?", btn("J", "17")) +
+    market("Über/Unter 205,5 Punkte", btn("+", "1,85") + btn("-", "1,85")) +
+    `</div>`;
+  const { sections, rows, teams } = parseTipicoPlayers(html);
+  assert.deepEqual(sections.sort(), ["double_double", "main", "triple_double"]);
+  assert.deepEqual(teams.sort(), ["Boston Celtics", "Denver Nuggets", "Detroit Pistons"]);
+  assert.deepEqual(rows.map((r) => [r.playerKey, r.market, r.side, r.line, r.odds]), [
+    ["jaysontatum", "points", "over", 25.5, 1.75],
+    ["jaysontatum", "points", "under", 25.5, 1.95],
+    ["isaiahjoe", "points", "over", 15.5, 1.8],
+    ["jaysontatum", "points", "over", 29.5, 3.4],
+    ["jaysontatum", "double_double", "yes", 0, 2.55],
+    ["nikolajokic", "triple_double", "yes", 0, 17]
+  ]);
+});

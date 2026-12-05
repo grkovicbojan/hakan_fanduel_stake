@@ -1,9 +1,22 @@
 // /lines API for the "Tipico" page (FanDuel compared with another book by line).
+import crypto from "node:crypto";
 import express from "express";
+import { env } from "../config/env.js";
 import { compareOffers, fanduelOffers } from "./compare.js";
 import { parseFanduelProps } from "./fanduelProps.js";
-import { fanduelNbaGame } from "./normalize.js";
-import { activeLines, bookStatus, ingestPage, mainlineHistory, mainlineSummary, recentMainlines, startTimes } from "./store.js";
+import { fanduelNbaGame, teamsKey } from "./normalize.js";
+import {
+  activeLines,
+  bookStatus,
+  getGame,
+  ingestPage,
+  mainlineHistory,
+  mainlineSummary,
+  recentMainlines,
+  saveGames,
+  startTimes
+} from "./store.js";
+import { isTipicoUrl, parseTipicoGameList, parseTipicoPlayers, tipicoGameId } from "./tipico.js";
 
 const REFERENCE = "fanduel";
 const MARKETS = { points: "Player Points", double_double: "Double Double", triple_double: "Triple Double" };
@@ -28,8 +41,55 @@ const toOffer = (r) => ({
   row: r
 });
 
+const digest = (s) => crypto.createHash("sha256").update(String(s)).digest();
+const collectorKeyOk = (given) => Boolean(env.tipicoCollectorKey) && crypto.timingSafeEqual(digest(given ?? ""), digest(env.tipicoCollectorKey));
+
 export function createLinesRouter() {
   const router = express.Router();
+
+  // The Tipico collector extension sends Tipico pages here (public on api.weienwong.online, with its key).
+  //   { kind: "list", url, html }  the NBA list page → saves the games, answers which game pages to open
+  //   { kind: "game", url, html }  one game's "Spieler" section → saves its prices
+  router.post("/collect", async (req, res, next) => {
+    try {
+      if (!collectorKeyOk(req.get("x-collector-key"))) return res.status(401).json({ message: "Wrong or missing collector key." });
+      const { kind, url, html } = req.body ?? {};
+      if (typeof url !== "string" || !isTipicoUrl(url) || typeof html !== "string") {
+        return res.status(400).json({ message: "Send { kind, url, html } for a Tipico page." });
+      }
+      const at = new Date();
+      if (kind === "list") {
+        const games = parseTipicoGameList(html, url);
+        await saveGames("tipico", games, at);
+        const upcoming = games
+          .filter((g) => !g.startTime || new Date(g.startTime).getTime() > at.getTime())
+          .sort((a, b) => String(a.startTime).localeCompare(String(b.startTime)));
+        return res.json({ games: upcoming.map((g) => ({ url: g.url, name: g.gameName, startTime: g.startTime })) });
+      }
+      if (kind === "game") {
+        const gameId = tipicoGameId(url);
+        if (!gameId) return res.status(400).json({ message: "No game id in the address." });
+        const parsed = parseTipicoPlayers(html);
+        const known = await getGame("tipico", gameId);
+        if (!known && parsed.teams.length !== 2) return res.status(409).json({ message: "Unknown game: send the NBA list page first." });
+        const result = await ingestPage({
+          book: "tipico",
+          gameId,
+          teamsKey: known?.teams_key ?? teamsKey(...parsed.teams),
+          gameName: known?.game_name ?? parsed.teams.join(" vs "),
+          pageUrl: url,
+          startTime: known?.start_time ?? null,
+          at,
+          sections: parsed.sections,
+          rows: parsed.rows
+        });
+        return res.json({ rows: parsed.rows.length, ...result });
+      }
+      res.status(400).json({ message: 'kind must be "list" or "game".' });
+    } catch (error) {
+      next(error);
+    }
+  });
 
   router.get("/status", async (req, res, next) => {
     try {

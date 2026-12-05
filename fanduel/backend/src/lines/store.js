@@ -250,6 +250,28 @@ async function ingestNow({ book, gameId, teamsKey, gameName, pageUrl, startTime 
   }
 }
 
+/**
+ * Games from a book's game list (name, start time, address). Does not touch last_seen_at, which only a
+ * game page with prices may move (see activeLines).
+ */
+export async function saveGames(book, games, at) {
+  await ensureLineSchema();
+  for (const g of games) {
+    await pool.query(
+      `INSERT INTO line_games (book, game_id, teams_key, game_name, page_url, start_time, first_seen_at, last_seen_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+       ON CONFLICT (book, game_id) DO UPDATE SET teams_key = EXCLUDED.teams_key, game_name = EXCLUDED.game_name,
+         page_url = EXCLUDED.page_url, start_time = COALESCE(EXCLUDED.start_time, line_games.start_time)`,
+      [book, g.gameId, g.teamsKey, g.gameName, g.url, g.startTime, at]
+    );
+  }
+}
+
+export async function getGame(book, gameId) {
+  await ensureLineSchema();
+  return (await pool.query("SELECT * FROM line_games WHERE book = $1 AND game_id = $2", [book, gameId])).rows[0] ?? null;
+}
+
 // ---- reads for the page -------------------------------------------------------------------------
 
 // A line is active when it was on the latest complete page of its game (one with the main-line market;

@@ -50,9 +50,15 @@ types (better line with similar or higher odds, same line with higher odds); cal
 - **Active results:** a line counts only if it was on the latest complete page of its game, at most 10 minutes
   old. Started games are hidden (start time from Stake's API, which this server already polls).
 - **Comparison rules:** `lines/compare.js`, pure functions.
-- **Tipico: not collected yet.** Tipico blocks this server (it is in Canada; Tipico shows "No Service").
-  Tipico's pages must be read from a German or Austrian connection. `ingestPage({ book: "tipico", ... })`
-  takes its rows once a Tipico reader exists.
+- **Tipico:** collected by its own extension, `extension-tipico/` (separate from the Sportsbook extension), which
+  must run on a computer in Germany or Austria (Tipico blocks other countries, this server included). Every minute
+  it opens the NBA list in a pinned tab, then each game page, and posts to `POST /lines/collect` on
+  api.weienwong.online with the key `TIPICO_COLLECTOR_KEY` (fanduel/.env; written into the zip by
+  `npm run pack:extension`, the copy in git stays empty).
+  - List page: the games come from its JSON-LD (`lines/tipico.js` `parseTipicoGameList`).
+  - Game page: the extension sends only the "Spieler" section. `parseTipicoPlayers` reads
+    "<Player> (<Team>) Über/Unter 25,5 Punkte" (+ = over, - = under), "… Double-Double im Spiel?" and
+    "… Triple-Double im Spiel?" (J = yes), and "… 25+ Punkte" as Over 24.5.
 
 Tests: `cd backend && npm test` (rules and page reader, no database) and `npm run test:db`
 (saving and the API, against the separate database `sportbet_lines_test`; it refuses any database whose

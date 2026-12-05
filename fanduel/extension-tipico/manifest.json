@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Tipico collector (Fanduel Comparing)",
+  "version": "1.0.0",
+  "description": "Opens Tipico's NBA pages and sends player points, Double-Double and Triple-Double prices to the Fanduel Comparing server.",
+  "permissions": ["tabs", "scripting", "alarms", "storage"],
+  "host_permissions": ["https://sports.tipico.de/*", "https://api.weienwong.online/*"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": { "default_popup": "popup.html", "default_title": "Tipico collector" }
+}

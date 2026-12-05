@@ -1,0 +1,26 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      body { font: 13px system-ui, sans-serif; width: 340px; margin: 12px; color: #101828; }
+      h1 { font-size: 15px; margin: 0 0 8px; }
+      .row { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+      button { font: inherit; padding: 6px 14px; border-radius: 8px; border: 1px solid #d0d5dd; background: #fff; cursor: pointer; }
+      button.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+      .dot { width: 10px; height: 10px; border-radius: 50%; background: #f04438; }
+      .dot.on { background: #12b76a; }
+      .muted { color: #667085; font-size: 12px; }
+      pre { background: #f9fafb; border: 1px solid #e4e7ec; border-radius: 8px; padding: 8px; max-height: 220px; overflow: auto; white-space: pre-wrap; font-size: 11px; margin: 0; }
+    </style>
+  </head>
+  <body>
+    <h1>Tipico collector</h1>
+    <div class="row"><span id="dot" class="dot"></span><b id="status">Stopped</b></div>
+    <div class="row"><button id="start" class="primary">Start</button><button id="stop">Stop</button></div>
+    <p class="muted" id="last">No round yet.</p>
+    <p class="muted">Keep Chrome open. This computer must be in Germany or Austria, or Tipico shows "No Service".</p>
+    <pre id="log"></pre>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>
