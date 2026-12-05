@@ -13,7 +13,6 @@ import { createAlertRouter } from "./routes/alertRouter.js";
 import { createApiRouter } from "./routes/apiRouter.js";
 import { createDashboardRouter } from "./routes/dashboardRouter.js";
 import { createSettingRouter } from "./routes/settingRouter.js";
-import { createWsServer } from "./ws/createWsServer.js";
 import { createLinesRouter } from "./lines/router.js";
 import { ensureLineSchema } from "./lines/store.js";
 
@@ -96,15 +95,8 @@ async function start() {
     }
   }, 10000);
 
-  const httpServer = app.listen(env.backendPort, () => {
-    logger.info(`Backend listening on ${env.backendPort}`);
-  });
-  const wsPort = Number.isFinite(env.websocketPort) ? env.websocketPort : 0;
-  createWsServer({
-    server: httpServer,
-    serverPath: "/ws",
-    // Keep standalone WS port for local/Vite proxy compatibility.
-    port: wsPort > 0 && wsPort !== env.backendPort ? wsPort : undefined
+  app.listen(env.backendPort, env.backendHost, () => {
+    logger.info(`Backend listening on ${env.backendHost}:${env.backendPort}`);
   });
 }
 

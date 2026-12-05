@@ -17,8 +17,4 @@ export class TaskQueue {
     if (this.queue.length === 0) return null;
     return this.queue.shift();
   }
-
-  size() {
-    return this.queue.length;
-  }
 }

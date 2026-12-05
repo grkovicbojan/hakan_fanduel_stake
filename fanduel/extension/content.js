@@ -1,12 +1,7 @@
 (function initSportBetContentScript() {
   const INIT_KEY = "__sportBetContentScriptInitialized";
-  if (globalThis[INIT_KEY]) {
-    console.log("[SportBet CS] content.js re-entry skipped (already initialized)", window.location.href);
-    return;
-  }
+  if (globalThis[INIT_KEY]) return;
   globalThis[INIT_KEY] = true;
-
-  console.log("[SportBet CS] content.js loaded", window.location.href);
 
   const FAN_DUEL_HOST = "sportsbook.fanduel.com";
   const FAN_DUEL_EXPANDABLE_SELECTOR = "main ul li [aria-expanded]";
@@ -50,6 +45,25 @@
     return targetHitCount;
   }
 
+  // The list of markets on a game page. FanDuel's class names change with every release, so the old
+  // class-based selector is tried first and, if it no longer matches, the list with the most markets is used.
+  function findMarketList() {
+    const exact = document.querySelector(
+      "main div:nth-of-type(1) div:nth-of-type(1) div:nth-of-type(1) div:nth-of-type(5) ul.af.s.h.i.j.ah.ai.m.aj.o.ak.q.al"
+    );
+    if (exact) return exact;
+    let best = null;
+    let bestCount = 0;
+    for (const ul of document.querySelectorAll("main ul")) {
+      const count = ul.querySelectorAll(":scope > li [aria-expanded]").length;
+      if (count > bestCount) {
+        best = ul;
+        bestCount = count;
+      }
+    }
+    return best;
+  }
+
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     void sender;
 
@@ -69,14 +83,14 @@
       const targetHitCount = await runTargetInteraction(skipTargetClicks);
       let data;
 
-      console.log("isFanDuelPage", isFanDuelPage());
-
       if (isFanDuelPage()) {
         if (message.isMain === true) {
+          // The game list as JSON-LD; the whole page if FanDuel stops sending it (the server reads both).
           const tag = document.querySelector('script[type="application/ld+json"][data-react-helmet="true"]');
-          data = tag.innerHTML;
+          data = tag ? tag.innerHTML : document.documentElement.outerHTML;
         } else {
-          const tag = document.querySelector('main div:nth-of-type(1) div:nth-of-type(1) div:nth-of-type(1) div:nth-of-type(5) ul.af.s.h.i.j.ah.ai.m.aj.o.ak.q.al');
+          const tag = findMarketList();
+          if (!tag) throw new Error("FanDuel market list not found");
           const clone = tag.cloneNode(true);
 
           clone.querySelectorAll("svg, img").forEach(el => el.remove());

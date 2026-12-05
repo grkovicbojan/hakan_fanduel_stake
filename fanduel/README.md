@@ -14,6 +14,26 @@ Fixes made on top of that version (2026-12-02):
 - `backend/src/extractors/stake.js`: Stake's game total ("Total (Incl. Overtime)") is saved as FanDuel's
   `AlternateTotalPoints`, so every game can be compared, not only player bets.
 
+Cleanup and fixes (2026-12-05):
+- The server listens on 127.0.0.1 only. The pages reach it through the BetBurger server (`/fanduel-api`, behind
+  its login); nginx makes only the extension's `POST /api/scrape` and `/api/health` public on api.weienwong.online.
+- The WebSocket (port 4001) was removed. It never worked through nginx, and the dashboard reloads every 5 s.
+- Fixed:
+  - The Sportsbook table showed the comparison value under "BaselineTime" and the baseline time under
+    "ComparisonValue".
+  - The trend arrow showed 🔽 when nothing had changed.
+  - The broken "Sync NBA fixtures" button was removed (the game list is fetched automatically).
+  - `STAKE_ODDS_API_KEY` is now read.
+  - A failing alert insert can no longer crash the server.
+  - A crashed worker is replaced.
+  - The extension finds the market list even if FanDuel changes its class names.
+  - The popup's wait time text now says the real limit (30 s).
+  - Log files older than `LOG_KEEP_DAYS` (14) are deleted, and the trace logs that made about 95% of the volume
+    are gone.
+- Removed unused code: functions with no callers, copied helpers (now in `extractors/common.js`), two unused
+  Settings endpoints, `scripts/sync-extension-config.mjs` (it overwrote the production extension address) and
+  `scripts/extract-fanduel-odds-to-csv.mjs`. The page readers give byte-identical output on 25 saved games.
+
 ## Tipico page: FanDuel vs Tipico by line (started 2026-12-05)
 
 The client's requirements: player points (main and alt lines), Double Double and Triple Double; three result
@@ -53,12 +73,8 @@ cp .env.example .env
 
 All services use this one file.
 
-For frontend, Vite reads root `.env` (`envDir: ".."`).  
-For extension, run config sync:
-
-```bash
-npm run sync:extension-config
-```
+For frontend, Vite reads root `.env` (`envDir: ".."`).
+The extension's server address is in `extension/config.js` (https://api.weienwong.online).
 
 ## 2) Install
 

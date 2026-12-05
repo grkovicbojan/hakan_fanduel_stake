@@ -1,6 +1,7 @@
 /**
  * Fanduel sportsbook extractor, sportsbook.fanduel.com
  */
+import { formatLineNumber, isFanduelSportsbook, normalizeDetailToken, normalizeStartTime, siteHostname } from "./common.js";
 const NAME_KEYS = new Set([
     "name",
     "title",
@@ -19,18 +20,6 @@ const IGNORE_PATH = /navigation|account|login|register|promo|help|static|assets|
 /** Paths that often indicate a concrete event / game / market page. */
 const MATCH_PATH_HINT =
     /\/(event|events|game|games|fixture|fixtures|contest|competition|match|sb\/|sport\/|sports\/|league\/|nba\/|ncaab\/|wnba\/)/i;
-
-function siteHostname(siteUrl) {
-    try {
-        return new URL(siteUrl).hostname;
-    } catch {
-        return "";
-    }
-}
-
-function isFanduelSportsbook(siteUrl) {
-    return siteHostname(siteUrl) === "sportsbook.fanduel.com";
-}
 
 function resolveHref(siteUrl, href) {
     if (!href || href.startsWith("javascript:") || href === "#") return null;
@@ -87,7 +76,6 @@ function normalizePotentialMatchUrl(raw, siteUrl) {
     }
 }
 
-
 export function extractFanduelSportbookMatches(html, websiteUrl) {
     const fromJson = extractFromScriptJson(html, websiteUrl);
     const fromAnchors = extractFromAnchors(html, websiteUrl);
@@ -109,7 +97,6 @@ function applySiteSpecificFilters(rows, siteUrl) {
     }
     return rows;
 }
-
 
 function dedupeByCanonicalMatchUrl(rows) {
     const map = new Map();
@@ -213,7 +200,6 @@ function dedupeMatches(rows) {
     return [...byUrl.values()];
 }
 
-
 /**
  * Pull candidate objects from parsed JSON (embedded in HTML).
  * Looks for sibling-like fields: a display name + a URL (absolute or FanDuel host-only) on the same host.
@@ -269,7 +255,6 @@ function walkJsonForMatches(node, depth, siteUrl, out, stack) {
     }
 }
 
-
 function canonicalizeMatchUrl(url) {
     if (!url || typeof url !== "string") return "";
     try {
@@ -305,7 +290,6 @@ function normalizeFinalMatchName(matchName) {
     if (!teamA || !teamB) return s.toLowerCase();
     return [teamA, teamB].sort((a, b) => a.localeCompare(b)).join("-");
 }
-
 
 export function extractFanduelSportbookDetails(html, websiteUrl) {
     const out = [];
@@ -453,25 +437,11 @@ function parseSelectionLabel(label, mainCategoryContext) {
     return { category: `${mainCategory}-${side}-${points}:${player}`, value };
 }
 
-
-
-
-function formatLineNumber(value) {
-    if (Number.isInteger(value)) return String(value);
-    return String(value).replace(/\.?0+$/, "");
-}
-
 function decodeHtmlEntities(s) {
     return String(s || "")
         .replace(/&amp;/gi, "&")
         .replace(/&quot;/gi, '"')
         .replace(/&#39;/g, "'");
-}
-function normalizeDetailToken(s) {
-    return String(s || "")
-        .trim()
-        .replace(/&amp;/gi, "&")
-        .replace(/\s+/g, "");
 }
 
 function looksLikePlayerName(s) {
@@ -480,17 +450,3 @@ function looksLikePlayerName(s) {
     return /^[A-Za-z.'-]+$/.test(s);
 }
 
-function normalizeStartTime(raw) {
-    const t = String(raw || "").trim();
-    if (!t) return null;
-    if (/^\d+$/.test(t)) {
-        const n = Number(t);
-        if (!Number.isFinite(n) || n <= 0) return null;
-        const ms = n < 1e12 ? n * 1000 : n;
-        const d = new Date(ms);
-        return Number.isFinite(d.getTime()) ? d.toISOString() : null;
-    }
-    const d = new Date(t);
-    if (!Number.isFinite(d.getTime())) return null;
-    return d.toISOString();
-}

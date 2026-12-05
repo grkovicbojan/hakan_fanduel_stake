@@ -1,11 +1,20 @@
+import { logger } from "../lib/logger.js";
 import { query } from "./pool.js";
 
+/**
+ * Saves an alert row. Never throws: it is called from error handlers, and a database that is down
+ * must not turn one error into a crash of the whole server.
+ */
 export async function insertAlert(alertData) {
-  await query(
-    `INSERT INTO alert_infos (alert_data, timestamp)
-     VALUES ($1::jsonb, NOW())`,
-    [JSON.stringify(alertData)]
-  );
+  try {
+    await query(
+      `INSERT INTO alert_infos (alert_data, timestamp)
+       VALUES ($1::jsonb, NOW())`,
+      [JSON.stringify(alertData)]
+    );
+  } catch (error) {
+    logger.error("Could not save alert", { error: error.message, alert: alertData });
+  }
 }
 
 export async function getAlertsPage(limit = 50, page = 1) {
@@ -30,15 +39,4 @@ export async function getAlertsPage(limit = 50, page = 1) {
     page: safePage,
     pageSize: safeLimit
   };
-}
-
-export async function getAlerts(limit = 200) {
-  const { rows } = await query(
-    `SELECT id, alert_data, timestamp
-     FROM alert_infos
-     ORDER BY timestamp DESC
-     LIMIT $1`,
-    [limit]
-  );
-  return rows;
 }

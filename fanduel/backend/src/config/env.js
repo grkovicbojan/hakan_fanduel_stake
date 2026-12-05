@@ -19,19 +19,22 @@ const toBool = (value, fallback = false) => {
 };
 
 export const env = {
-  serverIp: process.env.SERVER_IP || "127.0.0.1",
+  // 127.0.0.1: reached only through nginx (the extension) and the BetBurger server (the pages, behind its login).
+  backendHost: process.env.BACKEND_HOST || "127.0.0.1",
   backendPort: toInt(process.env.BACKEND_PORT, 4000),
-  websocketPort: toInt(process.env.WEBSOCKET_PORT, 4001),
   cthreadCount: toInt(process.env.CTHREAD_COUNT, 4),
   dbHost: process.env.DB_HOST || "127.0.0.1",
   dbPort: toInt(process.env.DB_PORT, 5432),
   dbName: process.env.DB_NAME || "sportbet",
   dbUser: process.env.DB_USER || "postgres",
   dbPassword: process.env.DB_PASSWORD || "postgres",
+  /** Used for Stake API sites that have no key of their own in Settings. */
+  stakeOddsApiKey: process.env.STAKE_ODDS_API_KEY || "",
   /** When true, compared_infos queries for the dashboard / WebSocket omit the “last 10 minutes” filter. */
   disableOdds10mDeadline: toBool(process.env.DISABLE_ODDS_10M_DEADLINE, false),
-  /** Directory for `app-*.log` and `html/` dumps (default: backend/logs). */
+  /** Directory for the daily `app-*.log` files (default: backend/logs), and how many days to keep. */
   logDir: process.env.LOG_DIR?.trim()
     ? path.resolve(process.env.LOG_DIR)
-    : path.resolve(__dirname, "../../logs")
+    : path.resolve(__dirname, "../../logs"),
+  logKeepDays: toInt(process.env.LOG_KEEP_DAYS, 14)
 };

@@ -205,19 +205,9 @@ async function getTaskListLength() {
   return runTaskLocked(() => TL.length);
 }
 
-/**
- * @param {string} [reason]
- */
-async function clearTaskList(reason = "") {
+async function clearTaskList() {
   await runTaskLocked(() => {
-    const dropped = TL.map((x) => ({ type: x.type, url: x.url, seq: x._seq }));
-    const n = dropped.length;
     TL.length = 0;
-    if (n > 0) {
-      // console.log("[SportBet TL] clearTaskList", { reason: reason || "(no reason)", droppedCount: n, dropped });
-    } else {
-      // console.log("[SportBet TL] clearTaskList", { reason: reason || "(no reason)", droppedCount: 0 });
-    }
   });
   queuePersist();
 }
@@ -507,9 +497,6 @@ async function restoreStateFromStorage() {
       });
     }
     TL.sort((a, b) => a.timestamp - b.timestamp || (a._seq || 0) - (b._seq || 0));
-    for (const row of TL) {
-      if (row._seq != null) taskSeq = Math.max(taskSeq, row._seq);
-    }
 
     state.tabByUrl.clear();
     for (const pair of p.tabByUrl || []) {
@@ -643,7 +630,6 @@ async function reloadTabAndWait(tabId, timeoutMs) {
  * @returns {Promise<{ html: string, targetHitCount: number, durationMs: number }>}
  */
 async function extractHtmlFromTab(tabId, isMain = false, opts = {}) {
-  void isMain;
   const loadTimeout = opts.tabLoadTimeoutMs ?? MAIN_TAB_LOAD_MAX_MS;
   const t0 = performance.now();
   await waitForTabComplete(tabId, loadTimeout).catch(() => {});
@@ -894,20 +880,6 @@ async function scrapeMainWebsite(task) {
     }
     return out;
   });
-  const queueBeforePurge = await runTaskLocked(() =>
-    TL.map((t) => ({ type: t.type, urlNorm: normalizeUrl(t.url), seq: t._seq }))
-  );
-  console.log("[SportBet TL] scrapeMainWebsite: purge decision", {
-    mainNorm,
-    scrapeTaskUrlNorm: url,
-    stateMainUrl: state.mainUrl,
-    previousSubUrls: [...state.oldUrlData.urls],
-    serverSubUrls: [...state.globalUrlData.urls],
-    allowedUrls: [...allowed],
-    staleUrlsToStripTasksFor: staleUrls,
-    queueLength: queueBeforePurge.length,
-    queueSnapshot: queueBeforePurge
-  });
   for (const u of staleUrls) await removeAllTask(u);
   await closeTabsNotInAllowed(allowed, mainNorm);
 
@@ -923,8 +895,6 @@ async function scrapeMainWebsite(task) {
       });
     }
   }
-  const queueAfterPurge = await getTaskListLength();
-  console.log("[SportBet TL] scrapeMainWebsite: purge done", { queueLength: queueAfterPurge });
   state.oldUrlData = {
     scrapeInterval: state.globalUrlData.scrapeInterval,
     refreshInterval: state.globalUrlData.refreshInterval,
@@ -1291,12 +1261,6 @@ async function schedulerTick() {
   }
 }
 
-function startScheduler() {
-  chrome.alarms.clear(SCHEDULER_ALARM, () => {
-    chrome.alarms.create(SCHEDULER_ALARM, { when: Date.now() + TICK_MS });
-  });
-}
-
 async function startMonitoring(mainUrl) {
   state.running = true;
   state.mainUrl = normalizeUrl(mainUrl);
@@ -1307,14 +1271,14 @@ async function startMonitoring(mainUrl) {
   state.tabByUrl.clear();
   taskAddedHistory.length = 0;
   taskAccomplishedHistory.length = 0;
-  await clearTaskList("startMonitoring");
+  await clearTaskList();
   await addTask({
     type: TASK_TYPES.OpenMainWebsite,
     url: state.mainUrl,
     chromeTabId: "",
     timestamp: Date.now()
   });
-  startScheduler();
+  scheduleNextTick(TICK_MS);
   await flushPersist();
 }
 
@@ -1322,7 +1286,7 @@ async function stopMonitoring() {
   state.running = false;
   state.subUrlStatus.clear();
   state.mainSchedule = { bootstrapped: false, lastScrapeAtMs: null, lastRefreshAtMs: null };
-  await clearTaskList("stopMonitoring");
+  await clearTaskList();
   chrome.alarms.clear(SCHEDULER_ALARM);
   if (persistDebounceTimer != null) {
     clearTimeout(persistDebounceTimer);
@@ -1421,7 +1385,7 @@ async function bootstrapServiceWorker() {
     const sessionRestored = await restoreStateFromStorage();
     if (sessionRestored && state.running) {
       console.log("[SportBet TL] bootstrapServiceWorker: session restored, scheduler started");
-      startScheduler();
+      scheduleNextTick(TICK_MS);
     }
   } catch (e) {
     console.error("[SportBet TL] bootstrapServiceWorker failed", e);

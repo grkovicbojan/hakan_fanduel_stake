@@ -5,11 +5,7 @@ import {
   listWebsitesWithLastScrape,
   updateWebsite
 } from "../db/websiteRepo.js";
-import { getScrapedByUrl } from "../db/scrapedRepo.js";
-import {
-  getMatchWebsiteInfosByWebsite,
-  listAllMatchWebsiteInfosWithScrapeStats
-} from "../db/matchWebsiteRepo.js";
+import { listAllMatchWebsiteInfosWithScrapeStats } from "../db/matchWebsiteRepo.js";
 import { getOddsByUrl } from "../db/oddRepo.js";
 
 function statusFromLastScraped(lastScrapedAt, scrapeIntervalSeconds, nowMs) {
@@ -27,32 +23,6 @@ function statusFromLastScraped(lastScrapedAt, scrapeIntervalSeconds, nowMs) {
 
 export function createSettingRouter() {
   const router = express.Router();
-
-  router.get("/scraped", async (req, res, next) => {
-    try {
-      const url = typeof req.query.url === "string" ? req.query.url.trim() : "";
-      if (!url) {
-        return res.status(400).json({ message: "Missing url query parameter." });
-      }
-      const row = await getScrapedByUrl(url);
-      res.json(row);
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  router.get("/matches", async (req, res, next) => {
-    try {
-      const url = typeof req.query.url === "string" ? req.query.url.trim() : "";
-      if (!url) {
-        return res.status(400).json({ message: "Missing url query parameter." });
-      }
-      const rows = await getMatchWebsiteInfosByWebsite(url);
-      res.json(rows);
-    } catch (error) {
-      next(error);
-    }
-  });
 
   router.get("/match-websites", async (req, res, next) => {
     try {

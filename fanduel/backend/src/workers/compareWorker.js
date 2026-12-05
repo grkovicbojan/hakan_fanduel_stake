@@ -21,7 +21,6 @@ import { replaceMatchWebsiteInfos, findMainWebsiteByUrl } from "../db/matchWebsi
 import { logger } from "../lib/logger.js";
 
 async function handleExtractMainScrape(task) {
-  logger.info("handleExtractMainScrape", { task });
   const websiteUrl = task.note;
 
   const scraped = await getScrapedByUrl(websiteUrl);
@@ -35,7 +34,6 @@ async function handleExtractMainScrape(task) {
 }
 
 async function handleExtractMainApi(task) {
-  logger.info("handleExtractMainApi", { task });
   const websiteUrl = task.note;
   if (!websiteUrl) {
     logger.warn("EXTRACT_MAIN_API skipped: no website URL provided.", { task });
@@ -52,7 +50,6 @@ async function handleExtractMainApi(task) {
 }
 
 async function handleExtractMain(task) {
-  logger.info("handleExtractMain", { task });
   const websiteUrl = task.note;
   let extractedMatches = [];
 
@@ -64,8 +61,6 @@ async function handleExtractMain(task) {
   } else if (websiteApi) {
     extractedMatches = await handleExtractMainApi(task);
   }
-
-  logger.info("extractedMatches before filter", extractedMatches);
 
   extractedMatches = extractedMatches.filter((item) => !item.startTime || new Date(item.startTime) > new Date(Date.now()));
 
@@ -80,8 +75,6 @@ async function handleExtractMain(task) {
     });
     return;
   }
-
-  logger.info("extractedMatches", extractedMatches);
 
   await replaceMatchWebsiteInfos(
     websiteUrl,
@@ -143,7 +136,6 @@ async function handleExtractMain(task) {
 
 async function handleExtractSubScrape(task) {
   const websiteUrl = task.note;
-  logger.info("handleExtractSubScrape", { task });
   const scraped = await getScrapedByUrl(websiteUrl);
   if (!scraped) {
     logger.warn("EXTRACT_SUB skipped: no scraped payload for this URL.", { websiteUrl });
@@ -155,23 +147,8 @@ async function handleExtractSubScrape(task) {
 
 async function handleExtractSubApi(task) {
   const websiteUrl = task.note;
-  logger.info("handleExtractSubApi", { task });
   const detailed = await extractDetailFromAPI(websiteUrl);
   const list = Array.isArray(detailed) ? detailed : [];
-
-  logger.info("handleExtractSubApi result", list.length);
-
-  const seen = new Set();
-
-  const duplicates = list.filter(item => {
-    if (seen.has(item.category)) {
-      return true; // this is a duplicate
-    }
-    seen.add(item.category);
-    return false;
-  });
-
-  console.log("duplicates", duplicates);
 
   await upsertScrapedInfo({
     url: websiteUrl,
@@ -182,10 +159,8 @@ async function handleExtractSubApi(task) {
 }
 
 async function handleExtractSub(task) {
-  logger.info("handleExtractSub", { task });
   const websiteUrl = task.note;
   let detailed = [];
-
 
   const mainWebsite = await findMainWebsiteByUrl(websiteUrl);
   const mainWebsiteUrl = mainWebsite?.website || websiteUrl;
@@ -223,11 +198,6 @@ async function handleExtractSub(task) {
       inputCount: detailed.length,
       validCount: rows.length,
       dropped
-    });
-  } else {
-    logger.info("EXTRACT_SUB odd rows prepared for upsert.", {
-      websiteUrl,
-      count: rows.length
     });
   }
 

@@ -7,31 +7,38 @@ import { insertAlert } from "../db/alertsRepo.js";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+const WORKER_SCRIPT = path.resolve(__dirname, "../workers/compareWorker.js");
+const RESTART_DELAY_MS = 1000;
+
 export class WorkerPool {
   constructor({ workerCount, queue }) {
     this.workerCount = workerCount;
     this.queue = queue;
-    this.workers = [];
     this.idleWorkers = [];
   }
 
   async start() {
-    const workerScript = path.resolve(__dirname, "../workers/compareWorker.js");
-    for (let index = 0; index < this.workerCount; index += 1) {
-      const worker = new Worker(workerScript);
-      worker.on("message", (message) => this.onMessage(worker, message));
-      worker.on("error", async (error) => {
-        logger.error("Worker crashed", { error: error.message });
-        await insertAlert({ type: "worker_error", message: error.message, worker: index });
-        this.idleWorkers.push(worker);
-      });
-      worker.on("exit", (code) => {
-        logger.warn(`Worker exited with code ${code}`);
-      });
-      this.workers.push(worker);
-      this.idleWorkers.push(worker);
-    }
+    for (let index = 0; index < this.workerCount; index += 1) this.spawn(index);
     this.runLoop();
+  }
+
+  spawn(index) {
+    const worker = new Worker(WORKER_SCRIPT);
+    worker.on("message", (message) => this.onMessage(worker, message));
+    worker.on("error", (error) => {
+      logger.error("Worker crashed", { error: error.message, worker: index });
+      insertAlert({ type: "worker_error", message: error.message, worker: index });
+    });
+    // A worker that stops is replaced, so the pool keeps its size and no task is sent to a dead worker.
+    worker.on("exit", (code) => {
+      this.idleWorkers = this.idleWorkers.filter((w) => w !== worker);
+      logger.warn(`Worker ${index} exited with code ${code}; starting a new one`);
+      setTimeout(() => {
+        this.spawn(index);
+        this.runLoop();
+      }, RESTART_DELAY_MS);
+    });
+    this.idleWorkers.push(worker);
   }
 
   async onMessage(worker, message) {

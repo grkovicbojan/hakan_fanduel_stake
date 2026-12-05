@@ -292,7 +292,7 @@ button.linklike:hover:not(:disabled) {
   width: 150px;
 }
 
-/* Settings: add-website form and the Stake sync row */
+/* Settings: add-website form */
 .form-grid {
   display: grid;
   grid-template-columns: minmax(200px, 2fr) 80px 110px 110px minmax(160px, 2fr) 130px;
@@ -307,11 +307,6 @@ button.linklike:hover:not(:disabled) {
 
 .form-grid textarea {
   grid-column: 1 / span 5;
-}
-
-.form-grid--sync {
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1.4fr) auto;
-  align-items: end;
 }
 
 .form-grid label.row {
@@ -441,18 +436,6 @@ pre {
   gap: 6px;
   font-size: 13px;
   font-weight: 500;
-}
-
-.scrape-preview {
-  max-height: 50vh;
-  overflow: auto;
-  margin-top: 8px;
-  padding: 10px;
-  font-family: var(--mono);
-  font-size: 12px;
-  background: var(--head);
-  border: 1px solid var(--line);
-  border-radius: 8px;
 }
 
 /* ---- Sportsbook page: configured websites ---- */
@@ -724,8 +707,7 @@ button.website-pill[data-ok="false"] .status-dot,
     padding: 12px;
   }
 
-  .form-grid,
-  .form-grid--sync {
+  .form-grid {
     grid-template-columns: 1fr;
   }
 

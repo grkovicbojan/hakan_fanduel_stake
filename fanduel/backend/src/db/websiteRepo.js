@@ -24,13 +24,6 @@ export async function listApiWebsites() {
   return rows;
 }
 
-/** API keys string for the longest-prefix website_infos row with scrape_type = API. */
-export async function getApiKeysFromWebsite(url) {
-  const site = await findWebsiteByUrlAny(url);
-  if (!site || Number(site.scrape_type) !== ScrapeTypes.API) return "";
-  return String(site.api_keys ?? "");
-}
-
 /** Longest-prefix match ignoring scrape_type (baseline wiring / Stake resolution). */
 export async function findWebsiteByUrlAny(url) {
   if (!url || typeof url !== "string") return null;
@@ -201,10 +194,5 @@ export async function findWebsiteByUrl(url, scrapeType = ScrapeTypes.SCRAPE) {
      LIMIT 1`,
     [url, scrapeType]
   );
-  return rows[0] || null;
-}
-
-export async function getWebsiteById(id) {
-  const { rows } = await query(`SELECT * FROM website_infos WHERE id = $1 LIMIT 1`, [id]);
   return rows[0] || null;
 }

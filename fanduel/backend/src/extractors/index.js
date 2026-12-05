@@ -5,23 +5,7 @@
 import { isStakeHostUrl } from "../lib/stakeHosts.js";
 import { extractFanduelSportbookMatches, extractFanduelSportbookDetails } from "./fanduel.js";
 import { extractStakeSportbookMatches, extractStakeSportbookDetails } from "./stake.js";
-
-function siteHostname(siteUrl) {
-  try {
-    return new URL(siteUrl).hostname;
-  } catch {
-    return "";
-  }
-}
-
-/** FanDuel NBA-style event slugs use "@" in the label and "-@-" in the path (e.g. raptors @ cavaliers). */
-function isFanduelSportsbook(siteUrl) {
-  return siteHostname(siteUrl) === "sportsbook.fanduel.com";
-}
-
-function isStakeSportsbook(siteUrl) {
-  return isStakeHostUrl(siteUrl);
-}
+import { isFanduelSportsbook } from "./common.js";
 
 /**
  * Best-effort extraction of “matches” (games / events) from scraped sportsbook HTML.
@@ -43,7 +27,7 @@ export function extractMatchFromWebsite(html, websiteUrl) {
 
 export async function extractMatchFromAPI(websiteUrl) {
   if (!websiteUrl || typeof websiteUrl !== "string") return [];
-  if (isStakeSportsbook(websiteUrl)) {
+  if (isStakeHostUrl(websiteUrl)) {
     return extractStakeSportbookMatches(websiteUrl);
   }
   return [];
@@ -68,7 +52,7 @@ export function extractDetailFromWebsite(html, websiteUrl) {
 
 export async function extractDetailFromAPI(websiteUrl) {
   if (!websiteUrl || typeof websiteUrl !== "string") return [];
-  if (isStakeSportsbook(websiteUrl)) {
+  if (isStakeHostUrl(websiteUrl)) {
     return extractStakeSportbookDetails(websiteUrl);
   }
   return [];

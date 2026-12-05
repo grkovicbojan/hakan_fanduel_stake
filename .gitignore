@@ -10,3 +10,4 @@ backend/data/
 
 # Local files moved aside when the old SportBet code was removed (not in git).
 .local-backup-*/
+tipico-samples/

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api.js";
+import { formatRemainingToStart } from "../lib/format.js";
 
 const initialForm = {
   url: "",
@@ -31,10 +32,6 @@ function apiKeysConfiguredCount(text) {
     .filter(Boolean).length;
 }
 
-function isStakeSiteRow(row) {
-  return /stake\.(com|de)/i.test(row?.url || "");
-}
-
 function groupMatchRows(rows) {
   const map = new Map();
   for (const row of rows) {
@@ -45,24 +42,8 @@ function groupMatchRows(rows) {
   return Array.from(map.entries());
 }
 
-function formatRemainingToStart(startTimeIso, nowMs) {
-  if (!startTimeIso) return "—";
-  const target = new Date(startTimeIso).getTime();
-  if (!Number.isFinite(target)) return "—";
-  const diffMs = target - nowMs;
-  if (diffMs <= 0) return "Started";
-  const totalSec = Math.floor(diffMs / 1000);
-  const h = Math.floor(totalSec / 3600);
-  const m = Math.floor((totalSec % 3600) / 60);
-  const s = totalSec % 60;
-  return `${h}h ${String(m).padStart(2, "0")}m ${String(s).padStart(2, "0")}s`;
-}
-
 export default function Settings() {
   const [rows, setRows] = useState([]);
-  const [stakeSyncWebsiteId, setStakeSyncWebsiteId] = useState("");
-  const [stakeSyncApiKeyOverride, setStakeSyncApiKeyOverride] = useState("");
-  const [stakeSyncBusy, setStakeSyncBusy] = useState(false);
   const [form, setForm] = useState(initialForm);
   const [edit, setEdit] = useState(null);
   const [editForm, setEditForm] = useState(null);
@@ -163,33 +144,9 @@ export default function Settings() {
     setEditForm(rowToEditForm(row));
   };
 
-  const syncStakeNbaFixtures = async () => {
-    setStakeSyncBusy(true);
-    try {
-      const wid = stakeSyncWebsiteId.trim();
-      const key = stakeSyncApiKeyOverride.trim();
-      await api.postStakeSyncNbaFixtures({
-        ...(wid ? { websiteId: wid } : {}),
-        ...(key ? { apiKey: key } : {})
-      });
-      setStakeSyncApiKeyOverride("");
-      await refreshMatchOverview(true);
-    } finally {
-      setStakeSyncBusy(false);
-    }
-  };
-
   const saveEdit = async () => {
     if (!edit || !editForm) return;
-    await api.updateSetting(edit, {
-      url: editForm.url,
-      type: editForm.type,
-      scrapeInterval: editForm.scrapeInterval,
-      refreshInterval: editForm.refreshInterval,
-      comparisonWebsiteList: editForm.comparisonWebsiteList,
-      scrapeType: editForm.scrapeType,
-      apiKeys: editForm.apiKeys
-    });
+    await api.updateSetting(edit, editForm);
     setEdit(null);
     setEditForm(null);
     await reloadAll(true);
@@ -207,36 +164,9 @@ export default function Settings() {
           docs
         </a>
         ). Enter one or more API keys (comma or newline separated) in <strong>API keys</strong> to spread rate
-        limits. Optional env fallback: <code>STAKE_ODDS_API_KEY</code>.
+        limits. If a Stake row has no key, <code>STAKE_ODDS_API_KEY</code> in .env is used. The game list is
+        fetched automatically every scrape interval.
       </p>
-      <div className="form-grid form-grid--sync">
-        <label className="row">
-          <span className="muted small">Sync NBA fixtures into match list for</span>
-          <select
-            value={stakeSyncWebsiteId}
-            onChange={(e) => setStakeSyncWebsiteId(e.target.value)}
-            aria-label="Stake website for NBA sync"
-          >
-            <option value="">Auto (first Stake row with API scrape type, else first Stake)</option>
-            {rows.filter(isStakeSiteRow).map((r) => (
-              <option key={r.id} value={String(r.id)}>
-                {r.url} (scrape_type={r.scrape_type}, keys={apiKeysConfiguredCount(r.api_keys)})
-              </option>
-            ))}
-          </select>
-        </label>
-        <input
-          type="password"
-          autoComplete="off"
-          placeholder="One-shot API key override (optional)"
-          value={stakeSyncApiKeyOverride}
-          onChange={(e) => setStakeSyncApiKeyOverride(e.target.value)}
-        />
-        <button type="button" disabled={stakeSyncBusy} onClick={syncStakeNbaFixtures}>
-          {stakeSyncBusy ? "Syncing…" : "Sync NBA fixtures"}
-        </button>
-      </div>
-
       <h2>Website Infos</h2>
       <div className="form-grid">
         <input

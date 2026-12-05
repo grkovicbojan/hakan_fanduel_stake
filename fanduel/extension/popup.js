@@ -197,7 +197,7 @@ function renderSubUrlTable(rows, staleHintMs, scrapeSec, refreshSec) {
     const sec = staleHintMs ? Math.round(staleHintMs / 1000) : 0;
     subUrlTableHint.textContent = [
       `Server intervals: scrape every ${scrapeSec ?? "—"}s, refresh every ${refreshSec ?? "—"}s (per tab, after first load).`,
-      `Sub load wait: max 10s. Main tab: no accordion clicks.`,
+      `Sub load wait: max 30s. Main tab: no accordion clicks.`,
       sec
         ? `Yellow row: no sub scrape for ~${sec}s while monitoring. Hover Name for full URL.`
         : "Hover Name for full URL."

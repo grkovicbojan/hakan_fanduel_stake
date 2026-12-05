@@ -7,19 +7,6 @@ function keyOf(row) {
   return `${row.name}|${row.baseline_match_url}|${row.comparison_match_url}|${row.category}`;
 }
 
-function formatRemainingToStart(startTimeIso, nowMs) {
-  if (!startTimeIso) return "—";
-  const target = new Date(startTimeIso).getTime();
-  if (!Number.isFinite(target)) return "—";
-  const diffMs = target - nowMs;
-  if (diffMs <= 0) return "Started";
-  const totalSec = Math.floor(diffMs / 1000);
-  const h = Math.floor(totalSec / 3600);
-  const m = Math.floor((totalSec % 3600) / 60);
-  const s = totalSec % 60;
-  return `${h}h ${String(m).padStart(2, "0")}m ${String(s).padStart(2, "0")}s`;
-}
-
 /** 5–10 visible characters: strip https/http/www, prefer first hostname label, else host + path. */
 function shortSiteLabel(url) {
   const min = 5;
@@ -202,8 +189,7 @@ export default function Dashboard() {
     };
     const remainingSortValue = (row) => {
       const t = new Date(row.start_time).getTime();
-      if (!Number.isFinite(t)) return Number.POSITIVE_INFINITY;
-      return t - nowMs;
+      return Number.isFinite(t) ? t : Number.POSITIVE_INFINITY;
     };
     list.sort((a, b) => {
       if (sortByArbitrageEnabled) {
@@ -231,8 +217,7 @@ export default function Dashboard() {
     sortByRemainingEnabled,
     arbitrageOrder,
     newlyAddedOrder,
-    remainingOrder,
-    nowMs
+    remainingOrder
   ]);
 
   const pageCount = Math.max(1, Math.ceil(sorted.length / PAGE_SIZE));
@@ -436,22 +421,24 @@ export default function Dashboard() {
         </thead>
         <tbody>
           {pageRows.map((row) => {
+            // Compared with the previous refresh (5 s ago): up, down, or unchanged.
             const previous = oldMap.get(keyOf(row));
-            const up = previous == null ? true : row.arbitrage > previous;
+            const trend = previous == null || row.arbitrage > previous ? "🔼" : row.arbitrage < previous ? "🔽" : "–";
             return (
               <tr
                 key={keyOf(row)}
                 style={isNewlyAddedRow(row) ? { backgroundColor: "#fffaeb" } : undefined}
               >
-                <td>{up ? "🔼" : "🔽"}</td>
+                <td>{trend}</td>
                 <td>{row.name}</td>
                 <td><a href={row.baseline_match_url} target="_blank" rel="noopener noreferrer">Base Match Url</a></td>
                 <td><a href={row.comparison_match_url} target="_blank" rel="noopener noreferrer">Compared Match Url</a></td>
                 <td>{row.category}</td>
                 <td>{Number(row.arbitrage).toFixed(4)}</td>
-                <td>{formatRemainingToStart(row.start_time, nowMs)}</td>                <td>{Number(row.baseline_value).toFixed(2)}</td>
-                <td>{new Date(row.baseline_timestamp).toLocaleString()}</td>
+                <td>{formatRemainingToStart(row.start_time, nowMs)}</td>
+                <td>{Number(row.baseline_value).toFixed(2)}</td>
                 <td>{Number(row.comparison_value).toFixed(2)}</td>
+                <td>{new Date(row.baseline_timestamp).toLocaleString()}</td>
                 <td>{new Date(row.comparison_timestamp).toLocaleString()}</td>
                 <td>{new Date(row.timestamp).toLocaleString()}</td>
               </tr>

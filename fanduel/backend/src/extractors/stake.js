@@ -7,8 +7,9 @@ import { insertAlert } from "../db/alertsRepo.js";
 import { getComparisonRootUrlForComparisonFixture } from "../db/matchRepo.js";
 import { findWebsiteByUrlAny } from "../db/websiteRepo.js";
 import { logger } from "../lib/logger.js";
+import { formatLineNumber, normalizeDetailToken, normalizeStartTime } from "./common.js";
 
-const STAKE_MATCH_API_URL = "https://odds-data.stake.com/sports/basketball/usa/nba/fixtures";
+const FIXTURES_PATH = "/sports/basketball/usa/nba/fixtures";
 const AUTHORIZATION_HEADER = "X-API-KEY";
 const DEFAULT_BASE = "https://odds-data.stake.com";
 let rr = 0;
@@ -22,21 +23,14 @@ function nbaFixtureUrlFromSlug(slug) {
 export async function extractStakeSportbookMatches(websiteUrl) {
   const site = await findWebsiteByUrlAny(websiteUrl);
   if (!site || Number(site.scrape_type) !== 1) return [];
-  const apiKey =
-    pickRotatingApiKey(parseApiKeysField(site.api_keys)) || String(env.stakeOddsApiKey || "").trim();
+  const apiKey = resolveStakeApiKeyFromWebsite(site, env.stakeOddsApiKey);
   if (!apiKey) {
     logger.warn("Stake fixtures list: no API key", { websiteUrl });
     return [];
   }
-  const res = await fetch(STAKE_MATCH_API_URL, { headers: headers(apiKey) });
-  const text = await res.text();
-  if (!res.ok) {
-    logger.error("Stake odds-data HTTP error", { status: res.status, body: text.slice(0, 200) });
-    return [];
-  }
   try {
-    const data = JSON.parse(text);
-    if (!data.fixtures) {
+    const data = await fetchStakeOddsJson(FIXTURES_PATH, apiKey);
+    if (!Array.isArray(data?.fixtures)) {
       logger.error("Stake odds-data: no fixtures array");
       return [];
     }
@@ -45,8 +39,8 @@ export async function extractStakeSportbookMatches(websiteUrl) {
       matchUrl: nbaFixtureUrlFromSlug(item.slug),
       startTime: normalizeStartTime(item.startDate || item.startTime || item.commenceTime || item.date)
     }));
-  } catch {
-    logger.error("Stake odds-data: invalid JSON");
+  } catch (error) {
+    logger.error("Stake fixtures list failed", { error: error.message });
     return [];
   }
 }
@@ -69,13 +63,11 @@ export async function extractStakeSportbookDetails(websiteUrl) {
     });
     return [];
   }
-  const keys = parseApiKeysField(site.api_keys);
   const apiKey = resolveStakeApiKeyFromWebsite(site, env.stakeOddsApiKey);
   if (!apiKey) {
     logger.warn("EXTRACT_SUB stake: no API key (set api_keys on website or STAKE_ODDS_API_KEY).", {
       websiteUrl,
-      websiteId: site.id,
-      keyCount: keys.length
+      websiteId: site.id
     });
     await insertAlert({
       type: "stake_odds_data_error",
@@ -152,12 +144,6 @@ export async function fetchStakeOddsJson(path, apiKey) {
   }
 }
 
-export async function fetchNbaFixturesList(apiKey) {
-  const path =
-    process.env.STAKE_ODDS_FIXTURES_PATH || "/sports/basketball/usa/nba/fixtures";
-  return fetchStakeOddsJson(path, apiKey);
-}
-
 export async function fetchStakeFixturePayload(slug, apiKey) {
   const s = String(slug || "").trim().replace(/^\/+|\/+$/g, "");
   if (!s) throw new Error("Missing fixture slug");
@@ -173,24 +159,8 @@ export function stakeSlugFromPageUrl(pageUrl) {
   }
 }
 
-/**
- * Maps Stake Odds Data API fixture JSON (docs-odds-data.stake.com) into odd_infos rows
- * aligned with FanDuel / legacy Stake category keys.
- *
- * Primary source: `swishMarkets.playerProps[]` with outcomes `{ line, over, under }`.
- */
-
-function normalizeDetailToken(s) {
-    return String(s || "")
-      .trim()
-      .replace(/&amp;/gi, "&")
-      .replace(/\s+/g, "");
-  }
   
-  function formatLineNumber(value) {
-    if (Number.isInteger(value)) return String(value);
-    return String(value).replace(/\.?0+$/, "");
-  }
+
   
   /** @param {string} marketName swish marketName e.g. "points", "points+assists" */
   function marketTypeFromSwishName(marketName) {
@@ -312,17 +282,3 @@ function normalizeDetailToken(s) {
     return [teamA, teamB].sort((a, b) => a.localeCompare(b)).join("-");
 }
 
-function normalizeStartTime(raw) {
-  const t = String(raw || "").trim();
-  if (!t) return null;
-  if (/^\d+$/.test(t)) {
-    const n = Number(t);
-    if (!Number.isFinite(n) || n <= 0) return null;
-    const ms = n < 1e12 ? n * 1000 : n;
-    const d = new Date(ms);
-    return Number.isFinite(d.getTime()) ? d.toISOString() : null;
-  }
-  const d = new Date(t);
-  if (!Number.isFinite(d.getTime())) return null;
-  return d.toISOString();
-}
