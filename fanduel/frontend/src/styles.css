@@ -664,6 +664,21 @@ button.website-pill[data-ok="false"] .status-dot,
   color: var(--violet-text);
 }
 
+.badge--on {
+  background: var(--ok-bg);
+  color: var(--ok-text);
+}
+
+.badge--off {
+  background: var(--bad-bg);
+  color: var(--bad-text);
+}
+
+.badge--wait {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+
 .badge--calc {
   background: var(--warn-bg);
   color: var(--warn-text);
@@ -735,4 +750,9 @@ pre.source {
   background: var(--head);
   border: 1px solid var(--line);
   border-radius: 8px;
+}
+
+.error-text {
+  color: var(--bad-text);
+  font-weight: 600;
 }

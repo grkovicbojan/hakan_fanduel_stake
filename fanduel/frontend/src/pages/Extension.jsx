@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { api } from "../lib/api.js";
 
 // Files written by scripts/pack-extension.mjs at build time. Admin only (the server enforces it).
 const BASE = `${import.meta.env.BASE_URL}extension-pack/`;
@@ -16,9 +17,10 @@ export default function Extension() {
 
   return (
     <section>
-      <h2>Browser extensions</h2>
+      <RemoteControl />
+      <h2 style={{ marginTop: 32 }}>Download</h2>
       <p className="muted">
-        Each sub-project has its own Chrome extension. Only the admin can see this page.
+        Each sub-project has its own Chrome extension.
         {pack && ` Built ${new Date(pack.builtAt).toLocaleString()}.`}
       </p>
       {error && <p>{error}</p>}
@@ -32,7 +34,9 @@ export default function Extension() {
           Click <b>Load unpacked</b> and choose the unzipped folder. To update, remove the old one first, or load the new
           folder over it.
         </li>
-        <li>Click the extension icon and press <b>Start</b>. Keep Chrome open.</li>
+        <li>
+          Press <b>Start</b> at the top of this page (or in the extension's own window). Keep Chrome open.
+        </li>
       </ol>
     </section>
   );
@@ -47,7 +51,7 @@ function ExtensionCard({ ext }) {
         <span className="badge">{ext.subProject}</span>
       </div>
       <p className="muted">
-        {ext.note} Folder <code>{ext.folder}</code> · sends to {ext.apiBase}
+        {ext.note} Unzips to the folder <code>{ext.folder}</code> · sends to {ext.apiBase}
       </p>
       <p>
         <a href={`${BASE}${ext.zip}`} download>
@@ -86,6 +90,134 @@ function ExtensionCard({ ext }) {
           <pre className="source">{ext.files.find((f) => f.name === open)?.text}</pre>
         </>
       )}
+    </div>
+  );
+}
+
+const KIND = { sportsbook: "FanDuel extension", tipico: "Tipico extension" };
+
+function ago(iso, nowMs) {
+  const s = Math.max(0, Math.round((nowMs - new Date(iso).getTime()) / 1000));
+  if (s < 90) return `${s} s ago`;
+  if (s < 90 * 60) return `${Math.round(s / 60)} min ago`;
+  if (s < 48 * 3600) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} days ago`;
+}
+
+// The admin starts and stops the extensions here. Each extension asks the server for commands every 30 s.
+function RemoteControl() {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState("");
+  const load = useCallback(
+    () =>
+      api
+        .getExtClients()
+        .then((d) => {
+          setData(d);
+          setError("");
+        })
+        .catch((e) => setError(e.message)),
+    []
+  );
+  useEffect(() => {
+    load();
+    const timer = setInterval(load, 5000);
+    return () => clearInterval(timer);
+  }, [load]);
+  const nowMs = data ? new Date(data.now).getTime() : Date.now();
+
+  return (
+    <>
+      <h2>Browser extensions</h2>
+      <p className="muted">
+        Start and stop each extension here. An extension checks for your command every 30 seconds. Chrome must be open
+        on that computer. Only the admin can see this page.
+      </p>
+      {error && <p className="error-text">{error}</p>}
+      {data && !data.clients.length && (
+        <p className="muted">
+          No extension has reported yet. Install the new version (below). Older copies cannot be controlled from here.
+        </p>
+      )}
+      {data?.clients.map((c) => (
+        <ClientCard key={c.clientId} client={c} urls={data.sportsbookUrls} nowMs={nowMs} reload={load} />
+      ))}
+    </>
+  );
+}
+
+function ClientCard({ client: c, urls, nowMs, reload }) {
+  const [mainUrl, setMainUrl] = useState(urls.includes(c.url) ? c.url : (urls[0] ?? ""));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [showLog, setShowLog] = useState(false);
+  const pending = c.command && !c.commandDone;
+  const sportsbook = c.kind === "sportsbook";
+  const run = (fn) => async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await fn();
+      await reload();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="website-card" style={{ marginTop: 12 }}>
+      <div className="website-card-head">
+        <b>{KIND[c.kind] ?? c.kind}</b>
+        <span className={`badge badge--${c.online ? "on" : "off"}`}>{c.online ? "Online" : "Offline"}</span>
+        <span className={`badge badge--${c.running ? "on" : "wait"}`}>{c.running ? "Running" : "Stopped"}</span>
+        {pending && (
+          <span className="badge badge--wait">{c.command.action === "start" ? "Start" : "Stop"} sent, waiting…</span>
+        )}
+      </div>
+      <p className="muted">
+        Computer {c.ip || "?"} · {c.browser || "?"} · version {c.version || "?"} · last contact {ago(c.lastSeenAt, nowMs)}
+      </p>
+      {c.url && (
+        <p>
+          Address: <code>{c.url}</code>
+        </p>
+      )}
+      {c.summary && <p className="muted">{c.summary}</p>}
+      <div className="row">
+        {sportsbook && (
+          <select value={mainUrl} onChange={(e) => setMainUrl(e.target.value)} disabled={busy}>
+            {urls.map((u) => (
+              <option key={u} value={u}>
+                {u}
+              </option>
+            ))}
+          </select>
+        )}
+        <button
+          type="button"
+          disabled={busy || (sportsbook && !mainUrl)}
+          onClick={run(() => api.sendExtCommand(c.clientId, "start", sportsbook ? mainUrl : undefined))}
+        >
+          {c.running ? "Restart" : "Start"}
+        </button>
+        <button type="button" disabled={busy} onClick={run(() => api.sendExtCommand(c.clientId, "stop"))}>
+          Stop
+        </button>
+        {c.log?.length > 0 && (
+          <button type="button" className="linklike" onClick={() => setShowLog(!showLog)}>
+            {showLog ? "Hide log" : "Show log"}
+          </button>
+        )}
+        {!c.online && (
+          <button type="button" className="linklike" disabled={busy} onClick={run(() => api.forgetExtClient(c.clientId))}>
+            Remove from list
+          </button>
+        )}
+      </div>
+      {error && <p className="error-text">{error}</p>}
+      {showLog && <pre className="source">{c.log.join("\n")}</pre>}
     </div>
   );
 }

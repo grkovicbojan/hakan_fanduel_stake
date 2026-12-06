@@ -1,7 +1,8 @@
 // Packs the browser extensions for the admin's Extension page:
-//   frontend/dist/extension-pack/{sportbet-extension.zip, tipico-extension.zip, files.json}
+//   frontend/dist/extension-pack/{fanduel-extension.zip, tipico-extension.zip, files.json}
 // The output lives in dist/, which is not in git; the BetBurger server serves it to the admin only.
-// The Tipico collector's key (TIPICO_COLLECTOR_KEY in .env) is written into its config.js in the zip only.
+// Each zip also gets extension-common/remote.js (the admin's start/stop control), and the keys from .env
+// are written into its config.js (only in the zip; the copies in git stay empty).
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -16,25 +17,34 @@ const EXTENSIONS = [
   {
     id: "sportsbook",
     dir: "extension",
-    zip: "sportbet-extension.zip",
-    title: "Sportsbook extension (FanDuel + Stake)",
+    zip: "fanduel-extension.zip",
+    title: "FanDuel extension",
     subProject: "Fanduel Comparing · Sportsbook",
-    note: "Opens FanDuel's NBA pages and sends their odds to the server."
+    note: "Opens FanDuel's NBA pages and sends their odds to the server.",
+    keys: { CONTROL_KEY: "EXTENSION_CONTROL_KEY" }
   },
   {
     id: "tipico",
     dir: "extension-tipico",
     zip: "tipico-extension.zip",
-    title: "Tipico collector",
+    title: "Tipico extension",
     subProject: "Fanduel Comparing · Tipico",
     note: "Opens Tipico's NBA pages and sends player points, Double-Double and Triple-Double prices. Run it on a computer in Germany or Austria.",
-    config: (text) => {
-      const key = process.env.TIPICO_COLLECTOR_KEY ?? "";
-      if (!key) console.warn("TIPICO_COLLECTOR_KEY is not set in .env: the Tipico collector will not be able to send data.");
-      return text.replace(/export const COLLECTOR_KEY = ".*";/, `export const COLLECTOR_KEY = ${JSON.stringify(key)};`);
-    }
+    keys: { COLLECTOR_KEY: "TIPICO_COLLECTOR_KEY", CONTROL_KEY: "EXTENSION_CONTROL_KEY" }
   }
 ];
+
+/** Writes each key from .env into config.js's `export const NAME = "";` line. */
+function fillKeys(text, keys, dir) {
+  for (const [name, envName] of Object.entries(keys)) {
+    const line = new RegExp(`export const ${name} = ".*";`);
+    if (!line.test(text)) throw new Error(`${dir}/config.js has no line: export const ${name} = "";`);
+    const value = process.env[envName] ?? "";
+    if (!value) console.warn(`${envName} is not set in .env: ${dir} will not work fully.`);
+    text = text.replace(line, `export const ${name} = ${JSON.stringify(value)};`);
+  }
+  return text;
+}
 
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });
@@ -42,19 +52,22 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pack-ext-"));
 const packed = [];
 try {
   for (const ext of EXTENSIONS) {
-    // Copy to a temp folder (named like the source, so the zip unpacks to that folder) and adjust config.js.
-    const copy = path.join(tmp, ext.dir);
+    // Copy to a temp folder named like the zip (fanduel-extension.zip unpacks to fanduel-extension/), then
+    // add the shared file and the keys.
+    const folder = ext.zip.replace(/\.zip$/, "");
+    const copy = path.join(tmp, folder);
     fs.cpSync(path.join(root, ext.dir), copy, { recursive: true });
+    fs.copyFileSync(path.join(root, "extension-common", "remote.js"), path.join(copy, "remote.js"));
     const configPath = path.join(copy, "config.js");
-    if (ext.config) fs.writeFileSync(configPath, ext.config(fs.readFileSync(configPath, "utf8")));
+    fs.writeFileSync(configPath, fillKeys(fs.readFileSync(configPath, "utf8"), ext.keys, ext.dir));
     const { API_BASE } = await import(pathToFileURL(configPath).href);
     // python3's zipfile module: no zip package needed on the server.
-    execFileSync("python3", ["-m", "zipfile", "-c", path.join(out, ext.zip), ext.dir], { cwd: tmp });
+    execFileSync("python3", ["-m", "zipfile", "-c", path.join(out, ext.zip), folder], { cwd: tmp });
     const files = fs.readdirSync(copy).sort().map((name) => {
       const text = fs.readFileSync(path.join(copy, name), "utf8");
       return { name, size: Buffer.byteLength(text), text };
     });
-    packed.push({ id: ext.id, title: ext.title, subProject: ext.subProject, note: ext.note, zip: ext.zip, folder: ext.dir, apiBase: API_BASE, files });
+    packed.push({ id: ext.id, title: ext.title, subProject: ext.subProject, note: ext.note, zip: ext.zip, folder, apiBase: API_BASE, files });
     console.log(`Packed ${files.length} files of ${ext.dir} into frontend/dist/extension-pack/${ext.zip} (sends to ${API_BASE})`);
   }
 } finally {

@@ -1,6 +1,7 @@
 // Tipico collector: in one pinned tab, opens Tipico's NBA list, then each game page, and sends what it finds
 // to the server. A new round starts every minute (if the last one is finished).
-import { API_BASE, COLLECTOR_KEY, LIST_URL } from "./config.js";
+import { API_BASE, COLLECTOR_KEY, CONTROL_KEY, LIST_URL } from "./config.js";
+import { setupRemote } from "./remote.js";
 
 const ALARM = "tipico-round";
 const LOAD_TIMEOUT_MS = 30_000;
@@ -20,22 +21,59 @@ async function log(message) {
   await setState({ log: [line, ...(state.log ?? [])].slice(0, MAX_LOG) });
 }
 
+async function start(by) {
+  if (!COLLECTOR_KEY) throw new Error("No collector key: download the extension again from the website's Extension page.");
+  await setState({ running: true, busySince: null });
+  await chrome.alarms.create(ALARM, { periodInMinutes: 1, when: Date.now() + 500 });
+  await log(`Started${by}`);
+}
+async function stop(by) {
+  await setState({ running: false, busySince: null });
+  await chrome.alarms.clear(ALARM);
+  await log(`Stopped${by}`);
+}
+
+// Chrome may drop alarms when it restarts or the extension is reloaded, while "running" stays saved.
+// This runs on every service-worker start (the remote-control alarm wakes it every 30 s).
+async function keepAlarm() {
+  if ((await getState()).running && !(await chrome.alarms.get(ALARM))) {
+    await chrome.alarms.create(ALARM, { periodInMinutes: 1, when: Date.now() + 500 });
+    await log("Started again (Chrome restarted or the extension was reloaded)");
+  }
+}
+void keepAlarm();
+chrome.runtime.onStartup.addListener(() => {
+  // Tab ids from the last Chrome session are not valid any more (one could now be another tab).
+  void setState({ tabId: null, busySince: null });
+});
+
+// The admin can start and stop the collector from the website's Extension page.
+setupRemote({
+  kind: "tipico",
+  apiBase: API_BASE,
+  key: CONTROL_KEY,
+  status: async () => {
+    const state = await getState();
+    const r = state.lastRound;
+    return {
+      running: Boolean(state.running),
+      url: LIST_URL,
+      summary: r ? `Last round ${new Date(r.endedAt).toISOString()}: ${r.pages} of ${r.games} games, ${r.prices} prices, ${r.errors} errors` : "No round yet",
+      log: (state.log ?? []).slice(0, 15)
+    };
+  },
+  apply: (command) => (command.action === "start" ? start(" by the admin") : stop(" by the admin"))
+});
+
 chrome.runtime.onMessage.addListener((message, _sender, reply) => {
   (async () => {
-    if (message?.type === "start") {
-      if (!COLLECTOR_KEY) {
-        await log("No collector key: download the extension again from the website's Extension page.");
-      } else {
-        await setState({ running: true, busySince: null });
-        await chrome.alarms.create(ALARM, { periodInMinutes: 1, when: Date.now() + 500 });
-        await log("Started");
-      }
-    } else if (message?.type === "stop") {
-      await setState({ running: false, busySince: null });
-      await chrome.alarms.clear(ALARM);
-      await log("Stopped");
+    try {
+      if (message?.type === "start") await start("");
+      else if (message?.type === "stop") await stop("");
+    } catch (error) {
+      await log(error.message);
     }
-    reply(await getState());
+    reply({ ...(await getState()), remote: (await chrome.storage.local.get("remote")).remote ?? null });
   })();
   return true;
 });

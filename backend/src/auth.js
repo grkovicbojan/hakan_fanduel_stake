@@ -66,10 +66,14 @@ export function pageOf(path) {
   if (path === '/api/me') return 'any';
   if (path === '/api/admin' || path.startsWith('/api/admin/')) return 'admin';
   if (path === '/api' || path.startsWith('/api/')) return 'betburger';
+  // Remote control of the browser extensions (start / stop) and FanDuel's Settings: admin only.
+  if (path.startsWith('/fanduel-api/ext/') || path === '/fanduel-api/ext') return 'admin';
+  if (path.startsWith('/fanduel-api/setting/') || path === '/fanduel-api/setting') return 'admin';
   if (path.startsWith('/fanduel-api/lines/') || path === '/fanduel-api/lines') return 'fanduel-tipico';
   if (path === '/fanduel-api' || path.startsWith('/fanduel-api/')) return 'fanduel-sportsbook';
   // Browser extensions (page and download files): admin only, for every sub-project.
   if (/^\/fanduel\/extension(-pack)?(\/|$)/.test(path)) return 'admin';
+  if (/^\/fanduel\/settings(\/|$)/.test(path)) return 'admin';
   if (path === '/fanduel/tipico' || path.startsWith('/fanduel/tipico/')) return 'fanduel-tipico';
   if (path.startsWith('/fanduel/assets/')) return 'fanduel';
   if (path === '/fanduel' || path.startsWith('/fanduel/')) return 'fanduel-sportsbook';

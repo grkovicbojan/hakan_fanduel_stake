@@ -31,7 +31,7 @@ export default function App() {
         <nav>
           <NavLink to="/" end>Sportsbook</NavLink>
           {may("fanduel-tipico") && <NavLink to="/tipico">Tipico</NavLink>}
-          <NavLink to="/settings">Settings</NavLink>
+          {(!me || me.isAdmin) && <NavLink to="/settings">Settings</NavLink>}
           <NavLink to="/alert">Alert</NavLink>
           {(!me || me.isAdmin) && <NavLink to="/extension">Extension</NavLink>}
         </nav>
@@ -40,7 +40,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/tipico" element={may("fanduel-tipico") ? <Tipico /> : <p className="muted">Your account may not open this page.</p>} />
-          <Route path="/settings" element={<Settings />} />
+          <Route path="/settings" element={!me || me.isAdmin ? <Settings /> : <p className="muted">Only the admin can change Settings.</p>} />
           <Route path="/alert" element={<Alert />} />
           <Route path="/extension" element={!me || me.isAdmin ? <Extension /> : <p className="muted">Only the admin can download extensions.</p>} />
         </Routes>

@@ -32,6 +32,8 @@ export const env = {
   stakeOddsApiKey: process.env.STAKE_ODDS_API_KEY || "",
   /** Secret the Tipico collector extension sends with its data (POST /lines/collect). Empty = collecting is off. */
   tipicoCollectorKey: process.env.TIPICO_COLLECTOR_KEY || "",
+  /** Secret every extension sends to ask for the admin's start/stop commands (POST /ext/heartbeat). Empty = off. */
+  extensionControlKey: process.env.EXTENSION_CONTROL_KEY || "",
   /** When true, compared_infos queries for the dashboard / WebSocket omit the “last 10 minutes” filter. */
   disableOdds10mDeadline: toBool(process.env.DISABLE_ODDS_10M_DEADLINE, false),
   /** Directory for the daily `app-*.log` files (default: backend/logs), and how many days to keep. */

@@ -217,7 +217,8 @@ function applyStatus(response) {
   } else {
     monitoringEl.textContent = "Monitoring: ■ stopped";
   }
-  if (response.mainUrl) {
+  // Show the address in use, but never over what the user is typing.
+  if (response.mainUrl && !mainUrlInput.dataset.edited) {
     mainUrlInput.value = response.mainUrl;
   }
   const n = response.trackedUrlCount ?? 0;
@@ -251,7 +252,16 @@ function applyStatus(response) {
   }
 }
 
+function showRemote({ remote } = {}) {
+  document.getElementById("remoteStatus").textContent = !remote
+    ? "Admin control: connecting…"
+    : remote.lastError
+      ? `Admin control: 🔴 not connected (${remote.lastError})`
+      : `Admin control: 🟢 connected (last contact ${new Date(remote.lastContactAt).toLocaleTimeString()})`;
+}
+
 function refreshStatus() {
+  chrome.storage.local.get("remote").then(showRemote, () => {});
   chrome.runtime.sendMessage({ type: "GET_STATUS" }, (response) => {
     if (chrome.runtime.lastError) {
       statusEl.textContent = "Connection: ?";
@@ -268,9 +278,14 @@ function refreshStatus() {
   });
 }
 
+mainUrlInput.addEventListener("input", () => {
+  mainUrlInput.dataset.edited = "1";
+});
+
 document.getElementById("startBtn").addEventListener("click", async () => {
   const mainUrl = mainUrlInput.value.trim();
   if (!mainUrl) return;
+  delete mainUrlInput.dataset.edited;
   await chrome.runtime.sendMessage({ type: "START_MONITORING", mainUrl });
   refreshStatus();
 });

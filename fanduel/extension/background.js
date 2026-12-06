@@ -1,4 +1,5 @@
-import { API_BASE } from "./config.js";
+import { API_BASE, CONTROL_KEY } from "./config.js";
+import { setupRemote } from "./remote.js";
 
 const SCHEDULER_ALARM = "schedulerTick";
 const TICK_MS = 1000;
@@ -783,8 +784,10 @@ async function postScrape(type, url, html) {
     } catch {
       json = {};
     }
+    state.lastPost = { at, status: response.status, message: json.message ?? "" };
     return json;
-  } catch {
+  } catch (error) {
+    state.lastPost = { at, status: 0, message: error.message };
     return {};
   }
 }
@@ -1395,3 +1398,29 @@ async function bootstrapServiceWorker() {
 }
 
 void bootstrapServiceWorker();
+
+// The admin can start and stop this extension, and choose its main address, from the website's Extension page.
+setupRemote({
+  kind: "sportsbook",
+  apiBase: API_BASE,
+  key: CONTROL_KEY,
+  status: async () => {
+    const p = state.lastPost;
+    const last = !p
+      ? "nothing sent yet"
+      : p.status === 200
+        ? `last page sent ${p.at}: accepted`
+        : `last page sent ${p.at}: refused (${p.status || "no answer"} ${p.message})`;
+    return {
+      running: state.running,
+      url: state.mainUrl,
+      summary: state.running ? `${state.oldUrlData.urls.length} game pages · ${last}` : last
+    };
+  },
+  apply: async (command) => {
+    if (command.action === "stop") return stopMonitoring();
+    const url = command.url || state.mainUrl;
+    if (!url) throw new Error("no main address");
+    await startMonitoring(url);
+  }
+});

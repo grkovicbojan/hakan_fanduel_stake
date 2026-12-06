@@ -9,7 +9,8 @@ function baseUrl() {
 
 async function parseJson(response) {
   if (!response.ok) {
-    throw new Error(`Request failed: ${response.status}`);
+    const body = await response.json().catch(() => null);
+    throw new Error(body?.message ?? `Request failed: ${response.status}`);
   }
   return response.json();
 }
@@ -20,6 +21,15 @@ function url(path) {
 }
 
 export const api = {
+  // Remote control of the browser extensions (admin only)
+  getExtClients: () => fetch(url("/ext/clients"), { cache: "no-store" }).then(parseJson),
+  sendExtCommand: (clientId, action, mainUrl) =>
+    fetch(url(`/ext/clients/${encodeURIComponent(clientId)}/command`), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, url: mainUrl || undefined })
+    }).then(parseJson),
+  forgetExtClient: (clientId) => fetch(url(`/ext/clients/${encodeURIComponent(clientId)}`), { method: "DELETE" }).then(parseJson),
   // Line comparison (Tipico page)
   getLinesStatus: () => fetch(url("/lines/status")).then(parseJson),
   getLinesCompare: (book = "tipico") => fetch(`${url("/lines/compare")}?book=${encodeURIComponent(book)}`).then(parseJson),

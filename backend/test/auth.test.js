@@ -45,10 +45,13 @@ test('login setting: admin user first, then the old shared password, else none',
 test('pages: which request belongs to which page, and who may open it', () => {
   const cases = {
     '/': 'betburger', '/assets/index.js': 'betburger', '/api/status': 'betburger', '/api/me': 'any', '/api/admin/users': 'admin',
-    '/fanduel/': 'fanduel-sportsbook', '/fanduel/settings': 'fanduel-sportsbook', '/fanduel/extension-pack/files.json': 'admin',
-    '/fanduel/extension': 'admin', '/fanduel/extension-pack/sportbet-extension.zip': 'admin', '/fanduel/extensionx': 'fanduel-sportsbook',
+    '/fanduel/': 'fanduel-sportsbook', '/fanduel/settings': 'admin', '/fanduel/settings/': 'admin', '/fanduel/settingsx': 'fanduel-sportsbook',
+    '/fanduel-api/setting': 'admin', '/fanduel-api/setting/3': 'admin', '/fanduel-api/settings-x': 'fanduel-sportsbook', '/fanduel/extension-pack/files.json': 'admin',
+    '/fanduel/extension': 'admin', '/fanduel/extension-pack/fanduel-extension.zip': 'admin', '/fanduel/extensionx': 'fanduel-sportsbook',
     '/fanduel/tipico': 'fanduel-tipico', '/fanduel/assets/index.js': 'fanduel',
     '/fanduel-api/dashboard': 'fanduel-sportsbook', '/fanduel-api/lines/compare': 'fanduel-tipico',
+    '/fanduel-api/ext/clients': 'admin', '/fanduel-api/ext/clients/x/command': 'admin', '/fanduel-api/ext': 'admin',
+    '/fanduel-api/extx': 'fanduel-sportsbook',
   };
   for (const [path, page] of Object.entries(cases)) assert.equal(pageOf(path), page, path);
 

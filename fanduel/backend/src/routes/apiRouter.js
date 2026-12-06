@@ -5,6 +5,7 @@ import { findWebsiteByUrl, findWebsiteByUrlAny, ScrapeTypes } from "../db/websit
 import { getUniqueMatchUrlsForWebsite } from "../db/matchRepo.js";
 import { isStakeHostUrl } from "../lib/stakeHosts.js";
 import { ingestFanduelScrape } from "../lines/router.js";
+import { logger } from "../lib/logger.js";
 
 export function createApiRouter({ queue }) {
   const router = express.Router();
@@ -17,11 +18,14 @@ export function createApiRouter({ queue }) {
     try {
       const { type, url, data, timestamp } = req.body;
       if (!type || !url || !data || !timestamp) {
+        const missing = Object.entries({ type, url, data, timestamp }).filter(([, v]) => !v).map(([k]) => k);
+        logger.warn("SCRAPE refused: missing fields", { type, url, missing });
         return res.status(400).json({ result: "invalid", message: "Missing required fields." });
       }
 
       const website = await findWebsiteByUrl(url, ScrapeTypes.SCRAPE);
       if (type == "M" && !website) {
+        logger.warn("SCRAPE refused: this main address is not in Settings (website_infos)", { url });
         return res.status(404).json({ result: "not_found", message: "Website not found." });
       }
 

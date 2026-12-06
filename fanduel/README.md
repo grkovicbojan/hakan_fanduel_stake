@@ -50,7 +50,7 @@ types (better line with similar or higher odds, same line with higher odds); cal
 - **Active results:** a line counts only if it was on the latest complete page of its game, at most 10 minutes
   old. Started games are hidden (start time from Stake's API, which this server already polls).
 - **Comparison rules:** `lines/compare.js`, pure functions.
-- **Tipico:** collected by its own extension, `extension-tipico/` (separate from the Sportsbook extension), which
+- **Tipico:** collected by its own extension, `extension-tipico/` (separate from the FanDuel extension), which
   must run on a computer in Germany or Austria (Tipico blocks other countries, this server included). Every minute
   it opens the NBA list in a pinned tab, then each game page, and posts to `POST /lines/collect` on
   api.weienwong.online with the key `TIPICO_COLLECTOR_KEY` (fanduel/.env; written into the zip by
@@ -59,6 +59,17 @@ types (better line with similar or higher odds, same line with higher odds); cal
   - Game page: the extension sends only the "Spieler" section. `parseTipicoPlayers` reads
     "<Player> (<Team>) Über/Unter 25,5 Punkte" (+ = over, - = under), "… Double-Double im Spiel?" and
     "… Triple-Double im Spiel?" (J = yes), and "… 25+ Punkte" as Over 24.5.
+
+## Remote control of the extensions (admin)
+
+The admin starts and stops every extension from the Extension page (`/fanduel/extension`, admin only), and
+chooses the FanDuel extension's main address (only addresses from Settings that the extension scrapes).
+- Every 30 s each extension posts its state to `POST /ext/heartbeat` on api.weienwong.online, with the key
+  `EXTENSION_CONTROL_KEY` (fanduel/.env, written into each zip by `npm run pack:extension`). The answer carries
+  the admin's latest command; the extension carries it out once and reports its id back as done.
+- Shared code: `extension-common/remote.js` (copied into each zip). Server: `backend/src/extensions/router.js`,
+  table `ext_clients` (created on start). The admin routes (`/ext/clients…`) are reached only through the
+  BetBurger server's login (`/fanduel-api/ext/…`, admin only).
 
 Tests: `cd backend && npm test` (rules and page reader, no database) and `npm run test:db`
 (saving and the API, against the separate database `sportbet_lines_test`; it refuses any database whose
