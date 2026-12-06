@@ -20,7 +20,7 @@ export default function Extension() {
       <RemoteControl />
       <h2 style={{ marginTop: 32 }}>Download</h2>
       <p className="muted">
-        Each sub-project has its own Chrome extension.
+        There are 2 extensions. The BetBurger tool needs none: the server reads BetBurger's API.
         {pack && ` Built ${new Date(pack.builtAt).toLocaleString()}.`}
       </p>
       {error && <p>{error}</p>}
@@ -94,7 +94,11 @@ function ExtensionCard({ ext }) {
   );
 }
 
-const KIND = { sportsbook: "FanDuel extension", tipico: "Tipico extension" };
+const KINDS = [
+  ["sportsbook", "FanDuel Sportsbook extension"],
+  ["tipico", "Tipico extension"]
+];
+const KIND = Object.fromEntries(KINDS);
 
 function ago(iso, nowMs) {
   const s = Math.max(0, Math.round((nowMs - new Date(iso).getTime()) / 1000));
@@ -134,15 +138,39 @@ function RemoteControl() {
         on that computer. Only the admin can see this page.
       </p>
       {error && <p className="error-text">{error}</p>}
-      {data && !data.clients.length && (
-        <p className="muted">
-          No extension has reported yet. Install the new version (below). Older copies cannot be controlled from here.
-        </p>
-      )}
-      {data?.clients.map((c) => (
-        <ClientCard key={c.clientId} client={c} urls={data.sportsbookUrls} nowMs={nowMs} reload={load} />
-      ))}
+      {/* One box per extension, always shown; one more for every extra computer it is installed on. */}
+      {data &&
+        KINDS.flatMap(([kind, title]) => {
+          const copies = data.clients.filter((c) => c.kind === kind);
+          if (!copies.length) return [<NotInstalledCard key={kind} title={title} />];
+          return copies.map((c) => (
+            <ClientCard key={c.clientId} client={c} urls={data.sportsbookUrls} nowMs={nowMs} reload={load} />
+          ));
+        })}
     </>
+  );
+}
+
+function NotInstalledCard({ title }) {
+  return (
+    <div className="website-card" style={{ marginTop: 12 }}>
+      <div className="website-card-head">
+        <b>{title}</b>
+        <span className="badge badge--off">Not installed</span>
+      </div>
+      <p className="muted">
+        Not connected yet. Install the new version (Download, below) in Chrome on the computer that should run it.
+        A few seconds later the Start and Stop buttons work here.
+      </p>
+      <div className="row">
+        <button type="button" disabled>
+          Start
+        </button>
+        <button type="button" disabled>
+          Stop
+        </button>
+      </div>
+    </div>
   );
 }
 

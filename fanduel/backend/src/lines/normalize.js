@@ -21,6 +21,40 @@ export function playerKey(name) {
     .replace(/[^a-z]/g, "");
 }
 
+/** "Cameron Johnson" → ["cameron", "johnson"]: accents, dots and Jr./Sr./II… removed. */
+function nameParts(name) {
+  return String(name ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z\s-]/g, "")
+    .split(/[\s-]+/)
+    .filter((p) => p && !["jr", "sr", "ii", "iii", "iv"].includes(p));
+}
+
+/** Same person, written differently: "Cam Johnson" / "Cameron Johnson", "Aday Mara" / "Aday Mara Gomez". */
+function sameishName(a, b) {
+  const [x, y] = [nameParts(a), nameParts(b)].sort((p, q) => p.length - q.length);
+  if (x.length < 2) return false;
+  if (x.every((p, i) => p === y[i])) return true; // one name is the other plus more names
+  return x.length === y.length && x.at(-1) === y.at(-1) && x.slice(1, -1).join() === y.slice(1, -1).join() &&
+    (x[0].startsWith(y[0]) || y[0].startsWith(x[0])) && Math.min(x[0].length, y[0].length) >= 3;
+}
+
+/**
+ * For one game: the other book's players whose key FanDuel does not use, mapped to FanDuel's key when exactly one
+ * FanDuel player of that game has a matching name. @param fd Map key → name  @param other Map key → name
+ */
+export function matchPlayerKeys(fd, other) {
+  const map = new Map();
+  for (const [key, name] of other) {
+    if (fd.has(key)) continue;
+    const hits = [...fd].filter(([, fdName]) => sameishName(name, fdName));
+    if (hits.length === 1) map.set(key, hits[0][0]);
+  }
+  return map;
+}
+
 const TEAM_ALIASES = { laclippers: "losangelesclippers", lalakers: "losangeleslakers" };
 
 function teamKey(name) {

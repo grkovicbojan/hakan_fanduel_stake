@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { calculatedOpposite, classify, compareOffers, fanduelOffers, lineDifference } from "../src/lines/compare.js";
 import { parseFanduelProps } from "../src/lines/fanduelProps.js";
-import { americanToDecimal, fanduelNbaGame, playerKey, teamsKey } from "../src/lines/normalize.js";
+import { americanToDecimal, fanduelNbaGame, matchPlayerKeys, playerKey, teamsKey } from "../src/lines/normalize.js";
 
 const pts = (side, line, odds) => ({ market: "points", side, line, odds });
 
@@ -163,4 +163,21 @@ test("Tipico game list (JSON-LD) and player section (German labels, + / - / J bu
     ["jaysontatum", "double_double", "yes", 0, 2.55],
     ["nikolajokic", "triple_double", "yes", 0, 17]
   ]);
+});
+
+test("player names written differently by the two books", () => {
+  const map = (o) => new Map(Object.entries(o));
+  const fd = map({
+    camjohnson: "Cam Johnson", adaymara: "Aday Mara", jalenwilliams: "Jalen Williams", jaylinwilliams: "Jaylin Williams",
+    nikolajokic: "Nikola Jokić", tristandasilva: "Tristan da Silva"
+  });
+  const tip = map({
+    cameronjohnson: "Cameron Johnson", adaymaragomez: "Aday Mara Gomez", jawilliams: "Ja Williams",
+    nikolajokic: "Nikola Jokic", alexsarr: "Alex Sarr", tristandasilva: "Tristan Da Silva", markwilliams: "Mark Williams"
+  });
+  assert.deepEqual(Object.fromEntries(matchPlayerKeys(fd, tip)), { cameronjohnson: "camjohnson", adaymaragomez: "adaymara" });
+  // "Jay" fits two FanDuel players (Jaylin, Jaylen): no guess. "Ja" alone is too short to match anyone.
+  const twins = map({ jaylinwilliams: "Jaylin Williams", jaylenwilliams: "Jaylen Williams" });
+  assert.equal(matchPlayerKeys(twins, map({ jaywilliams: "Jay Williams" })).size, 0);
+  assert.equal(matchPlayerKeys(map({ jalenwilliams: "Jalen Williams" }), map({ jal: "Jal Williams" })).get("jal"), "jalenwilliams");
 });

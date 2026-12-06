@@ -1,5 +1,5 @@
 // Packs the browser extensions for the admin's Extension page:
-//   frontend/dist/extension-pack/{fanduel-extension.zip, tipico-extension.zip, files.json}
+//   frontend/dist/extension-pack/{fanduel-sportsbook-extension.zip, tipico-extension.zip, files.json}
 // The output lives in dist/, which is not in git; the BetBurger server serves it to the admin only.
 // Each zip also gets extension-common/remote.js (the admin's start/stop control), and the keys from .env
 // are written into its config.js (only in the zip; the copies in git stay empty).
@@ -17,10 +17,10 @@ const EXTENSIONS = [
   {
     id: "sportsbook",
     dir: "extension",
-    zip: "fanduel-extension.zip",
-    title: "FanDuel extension",
+    zip: "fanduel-sportsbook-extension.zip",
+    title: "FanDuel Sportsbook extension",
     subProject: "Fanduel Comparing · Sportsbook",
-    note: "Opens FanDuel's NBA pages and sends their odds to the server.",
+    note: "Reads FanDuel's NBA pages. Used by both Sportsbook and Tipico pages (the FanDuel side). Stake needs no extension: the server reads Stake's API.",
     keys: { CONTROL_KEY: "EXTENSION_CONTROL_KEY" }
   },
   {
@@ -29,7 +29,7 @@ const EXTENSIONS = [
     zip: "tipico-extension.zip",
     title: "Tipico extension",
     subProject: "Fanduel Comparing · Tipico",
-    note: "Opens Tipico's NBA pages and sends player points, Double-Double and Triple-Double prices. Run it on a computer in Germany or Austria.",
+    note: "Reads Tipico's NBA pages and sends player points, Double-Double and Triple-Double prices. Run it on a computer in Germany or Austria.",
     keys: { COLLECTOR_KEY: "TIPICO_COLLECTOR_KEY", CONTROL_KEY: "EXTENSION_CONTROL_KEY" }
   }
 ];
@@ -52,7 +52,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pack-ext-"));
 const packed = [];
 try {
   for (const ext of EXTENSIONS) {
-    // Copy to a temp folder named like the zip (fanduel-extension.zip unpacks to fanduel-extension/), then
+    // Copy to a temp folder named like the zip (tipico-extension.zip unpacks to tipico-extension/), then
     // add the shared file and the keys.
     const folder = ext.zip.replace(/\.zip$/, "");
     const copy = path.join(tmp, folder);

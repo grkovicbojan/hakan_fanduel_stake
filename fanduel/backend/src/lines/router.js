@@ -4,7 +4,7 @@ import express from "express";
 import { env } from "../config/env.js";
 import { compareOffers, fanduelOffers } from "./compare.js";
 import { parseFanduelProps } from "./fanduelProps.js";
-import { fanduelNbaGame, teamsKey } from "./normalize.js";
+import { fanduelNbaGame, matchPlayerKeys, teamsKey } from "./normalize.js";
 import {
   activeLines,
   bookStatus,
@@ -122,7 +122,11 @@ export function createLinesRouter() {
       for (const [teamsKey, g] of games) {
         const start = starts.get(teamsKey) ?? null;
         if (start && new Date(start).getTime() <= now) continue; // pre-game only
-        for (const c of compareOffers(fanduelOffers(g.fd.map(toOffer)), g.other.map(toOffer))) {
+        // The same player can be written differently ("Cam Johnson" / "Cameron Johnson"): use FanDuel's key.
+        const names = (rows) => new Map(rows.map((r) => [r.player_key, r.player_name]));
+        const sameAs = matchPlayerKeys(names(g.fd), names(g.other));
+        const other = g.other.map((r) => ({ ...toOffer(r), playerKey: sameAs.get(r.player_key) ?? r.player_key }));
+        for (const c of compareOffers(fanduelOffers(g.fd.map(toOffer)), other)) {
           const fdRow = c.fd.row;
           const otherRow = c.other.row;
           const m = mains.get(`${fdRow.game_id}|${fdRow.player_key}`);
