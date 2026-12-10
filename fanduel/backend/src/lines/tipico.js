@@ -10,6 +10,9 @@
 //   "… 25+ Punkte" (if Tipico shows lines that way) = Over 24.5, "J" only
 import { decodeEntities, playerKey, teamsKey } from "./normalize.js";
 
+/** Game-page sections that hold the player bets (a pattern; the extension gets it from the server). */
+export const TIPICO_PLAYER_SECTIONS = "spieler";
+
 export function isTipicoUrl(url) {
   try {
     return /(^|\.)tipico\.(de|at|com)$/.test(new URL(url).hostname);
@@ -26,8 +29,11 @@ export function tipicoGameId(url) {
 /**
  * @returns {Array<{ gameId, home, away, teamsKey, gameName, startTime, url }>} one entry per game
  */
-export function parseTipicoGameList(html, pageUrl = "https://sports.tipico.de/") {
-  const origin = new URL(pageUrl).origin;
+export function parseTipicoGameList(html, pageUrl = "https://sports.tipico.de/de/alle/basketball/usa/nba") {
+  // Game pages are opened the way Tipico's own links do (…/nba/event/<id>?t=match&eventPanelMode=2). The short
+  // address in the JSON-LD (/de/event/<id>) stopped working on 2026-12-09: it showed a football page instead.
+  const page = new URL(pageUrl);
+  const listPath = page.pathname.replace(/\/+$/, "");
   const games = new Map();
   for (const m of String(html || "").matchAll(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/g)) {
     let data;
@@ -39,6 +45,7 @@ export function parseTipicoGameList(html, pageUrl = "https://sports.tipico.de/")
     const items = Array.isArray(data) ? data : (data?.["@graph"] ?? [data]);
     for (const e of items) {
       if (e?.["@type"] !== "SportsEvent") continue;
+      if (e.about && !/basketball/i.test(e.about)) continue; // the NBA page sometimes lists a football game too
       const gameId = tipicoGameId(e.url);
       const home = String(e.homeTeam ?? "").trim();
       const away = String(e.awayTeam ?? "").trim();
@@ -51,7 +58,7 @@ export function parseTipicoGameList(html, pageUrl = "https://sports.tipico.de/")
         teamsKey: teamsKey(home, away),
         gameName: `${away} @ ${home}`,
         startTime: Number.isFinite(start.getTime()) ? start.toISOString() : null,
-        url: `${origin}/de/event/${gameId}`
+        url: `${page.origin}${listPath}/event/${gameId}?t=match&eventPanelMode=2`
       });
     }
   }

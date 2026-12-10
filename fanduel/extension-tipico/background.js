@@ -91,20 +91,29 @@ async function round() {
   try {
     const tabId = await ensureTab(state.tabId);
     const list = await visit(tabId, LIST_URL, "list");
-    const { games } = await send("list", LIST_URL, list);
+    // The server also says which page sections hold the player bets, so a renamed section needs no new extension.
+    const { games, playerSections } = await send("list", LIST_URL, list.html);
     summary.games = games.length;
+    const notes = new Set();
     for (const game of games) {
       if (!(await getState()).running) break;
       try {
-        const html = await visit(tabId, game.url, "game");
-        const answer = await send("game", game.url, html);
+        // Tipico sometimes reloads the page while it is being read ("Frame … was removed"): try once more.
+        const page = await visit(tabId, game.url, "game", playerSections).catch((error) => {
+          if (/did not load/.test(error.message)) throw error;
+          return visit(tabId, game.url, "game", playerSections);
+        });
+        const answer = await send("game", game.url, page.html);
         summary.pages += 1;
         summary.prices += answer.rows ?? 0;
+        if (page.note) notes.add(page.note);
+        else if (page.html && !answer.rows) notes.add("A player section was found, but the server read no prices from it");
       } catch (error) {
         summary.errors += 1;
         await log(`${game.name}: ${error.message}`);
       }
     }
+    for (const note of notes) await log(note);
     await log(`Round done: ${summary.pages} of ${summary.games} games, ${summary.prices} prices`);
   } catch (error) {
     summary.errors += 1;
@@ -131,7 +140,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Opens the address and waits until the tab shows it and its HTML is parsed. Chrome's "complete" signal is
 // not used: pages full of trackers and outside images can take very long to reach it.
-async function visit(tabId, url, kind) {
+// Returns { html, note }: the note says why a game page gave nothing.
+async function visit(tabId, url, kind, playerSections) {
   const expected = url.match(/\/event\/\d+/)?.[0] ?? new URL(url).pathname;
   await chrome.tabs.update(tabId, { url });
   const until = Date.now() + LOAD_TIMEOUT_MS;
@@ -152,14 +162,14 @@ async function visit(tabId, url, kind) {
   const [{ result }] = await chrome.scripting.executeScript({
     target: { tabId },
     func: readPage,
-    args: [kind, CONTENT_TIMEOUT_MS]
+    args: [kind, CONTENT_TIMEOUT_MS, playerSections ?? "spieler"]
   });
   if (!result?.ok) throw new Error(result?.error ?? "could not read the page");
-  return result.html;
+  return { html: result.html, note: result.note ?? null };
 }
 
 // Runs inside the Tipico page. Must not use anything from outside this function.
-async function readPage(kind, timeoutMs) {
+async function readPage(kind, timeoutMs, playerSections) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const until = Date.now() + timeoutMs;
   if (/no service/i.test(document.title)) {
@@ -172,24 +182,68 @@ async function readPage(kind, timeoutMs) {
     const html = ldJson();
     return html.includes("SportsEvent") ? { ok: true, html } : { ok: false, error: "no game list on the NBA page" };
   }
-  // Game page: wait for the markets, then take only the "Spieler" (players) section.
+  // Game page: wait for the markets, then take the player sections ("Spieler").
   while (Date.now() < until && !document.querySelector('[data-testid="odds-row"]')) await sleep(500);
   await sleep(1000);
-  const section = () => document.querySelector('[data-testid^="spieler-"]');
-  let players = section();
-  if (players && !players.querySelector('[data-testid="odds-row"]')) {
-    players.querySelector('[data-testid="market-grouping-category-header"]')?.click();
-    await sleep(1500);
-    players = section();
+  const HEADER = '[data-testid="market-grouping-category-header"]';
+  const wanted = new RegExp(playerSections, "i");
+  const title = (group) => group.querySelector(HEADER)?.textContent.replace(/\s+/g, " ").trim() ?? "";
+  const groups = () =>
+    [...document.querySelectorAll('[data-testid$="-collapsed"], [data-testid$="-expanded"]')].filter((g) => g.querySelector(HEADER));
+  const players = () => groups().filter((g) => wanted.test(g.dataset.testid) || wanted.test(title(g)));
+
+  // Sections further down may be drawn only once they are scrolled into view.
+  for (let i = 0; i < 10 && !players().length; i += 1) {
+    const before = groups();
+    before.at(-1)?.scrollIntoView({ block: "end" });
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    await sleep(500);
+    if (groups().length === before.length) break;
   }
-  if (!players) return { ok: true, html: "" }; // no player bets for this game yet
-  const copy = players.cloneNode(true);
-  copy.querySelectorAll("svg, img").forEach((el) => el.remove());
-  copy.querySelectorAll("*").forEach((el) => {
-    el.removeAttribute("class");
-    el.removeAttribute("style");
-  });
-  return { ok: true, html: copy.outerHTML };
+  // Some pages keep the player bets on a tab of their own.
+  if (!players().length) {
+    const tab = [...document.querySelectorAll('[role="tab"], button')].find((el) => {
+      const text = el.textContent.trim();
+      return text.length < 40 && wanted.test(text);
+    });
+    if (tab) {
+      tab.click();
+      await sleep(2500);
+    }
+  }
+  // Open the player sections that are closed.
+  let opened = false;
+  for (const group of players()) {
+    if (group.querySelector('[data-testid="odds-row"]')) continue;
+    group.querySelector(HEADER)?.click();
+    opened = true;
+  }
+  if (opened) await sleep(1500);
+
+  // A section inside another player section is already part of it.
+  const found = players().filter((g, _, all) => !all.some((other) => other !== g && other.contains(g)));
+  if (!found.length) {
+    // Nothing to send: say what the page has instead, so the reason shows in the log.
+    const sections = groups().map(title).filter(Boolean).slice(0, 15);
+    const tabs = [...document.querySelectorAll('[role="tab"]')].map((t) => t.textContent.trim()).filter(Boolean).slice(0, 15);
+    return {
+      ok: true,
+      html: "",
+      note: `No player section on the game page. Sections: ${sections.join(", ") || "none"}. Tabs: ${tabs.join(", ") || "none"}`
+    };
+  }
+  const html = found
+    .map((group) => {
+      const copy = group.cloneNode(true);
+      copy.querySelectorAll("svg, img").forEach((el) => el.remove());
+      copy.querySelectorAll("*").forEach((el) => {
+        el.removeAttribute("class");
+        el.removeAttribute("style");
+      });
+      return copy.outerHTML;
+    })
+    .join("");
+  return { ok: true, html };
 }
 
 async function send(kind, url, html) {

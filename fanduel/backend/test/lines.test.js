@@ -129,12 +129,13 @@ test("Tipico game list (JSON-LD) and player section (German labels, + / - / J bu
   const { parseTipicoGameList, parseTipicoPlayers, tipicoGameId } = await import("../src/lines/tipico.js");
   const ld = JSON.stringify([
     { "@type": "SportsEvent", homeTeam: "Detroit Pistons", awayTeam: "Boston Celtics", startDate: "2026-12-06T00:30:00.000Z", url: "https://sports.tipico.de/de/event/734096310?utm_source=x" },
-    { "@type": "SportsEvent", homeTeam: "LA Clippers", awayTeam: "Utah Jazz", startDate: "2026-12-07T03:00:00.000Z", url: "https://sports.tipico.de/de/event/1" }
+    { "@type": "SportsEvent", homeTeam: "LA Clippers", awayTeam: "Utah Jazz", startDate: "2026-12-07T03:00:00.000Z", url: "https://sports.tipico.de/de/event/1" },
+    { "@type": "SportsEvent", about: "Fußball", homeTeam: "1. FC Magdeburg", awayTeam: "1. FC Nürnberg", startDate: "2026-12-11T17:30:00.000Z", url: "https://sports.tipico.de/de/event/733764210" }
   ]);
   const games = parseTipicoGameList(`<script type="application/ld+json">${ld}</script>`, "https://sports.tipico.de/de/alle/basketball/usa/nba");
   assert.deepEqual(games.map((g) => [g.gameId, g.teamsKey, g.gameName, g.startTime, g.url]), [
-    ["734096310", "bostonceltics-detroitpistons", "Boston Celtics @ Detroit Pistons", "2026-12-06T00:30:00.000Z", "https://sports.tipico.de/de/event/734096310"],
-    ["1", "losangelesclippers-utahjazz", "Utah Jazz @ LA Clippers", "2026-12-07T03:00:00.000Z", "https://sports.tipico.de/de/event/1"]
+    ["734096310", "bostonceltics-detroitpistons", "Boston Celtics @ Detroit Pistons", "2026-12-06T00:30:00.000Z", "https://sports.tipico.de/de/alle/basketball/usa/nba/event/734096310?t=match&eventPanelMode=2"],
+    ["1", "losangelesclippers-utahjazz", "Utah Jazz @ LA Clippers", "2026-12-07T03:00:00.000Z", "https://sports.tipico.de/de/alle/basketball/usa/nba/event/1?t=match&eventPanelMode=2"]
   ]);
   assert.equal(tipicoGameId("https://sports.tipico.de/de/alle/basketball/usa/nba/event/734096310?t=match"), "734096310");
 

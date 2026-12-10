@@ -137,7 +137,7 @@ test("/lines/collect: key required, game list saved, a game's player prices save
     assert.equal((await post({ kind: "list", url: listUrl, html: "" }, "wrong")).status, 401);
     assert.equal((await post({ kind: "list", url: "https://example.com/", html: "" })).status, 400);
     const list = await (await post({ kind: "list", url: listUrl, html: `<script type="application/ld+json">${ld}</script>` })).json();
-    assert.deepEqual(list.games, [{ url: "https://sports.tipico.de/de/event/734096310", name: "Boston Celtics @ Detroit Pistons", startTime: start }]);
+    assert.deepEqual(list.games, [{ url: "https://sports.tipico.de/de/alle/basketball/usa/nba/event/734096310?t=match&eventPanelMode=2", name: "Boston Celtics @ Detroit Pistons", startTime: start }]);
 
     const html =
       `<div data-testid="spieler-collapsed"><div><div><span>Al A (Boston Celtics) Über/Unter 22,5 Punkte</span><span></span></div>` +
