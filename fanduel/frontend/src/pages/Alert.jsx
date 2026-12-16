@@ -1,60 +1,47 @@
 import { useEffect, useState } from "react";
+import DataTable from "../components/DataTable.jsx";
 import { api } from "../lib/api.js";
 
-const PAGE_SIZE = 50;
+// The server sends at most this many alerts at a time (the newest).
+const MAX_ALERTS = 500;
 
 export default function Alert() {
-  const [rows, setRows] = useState([]);
-  const [page, setPage] = useState(1);
-  const [total, setTotal] = useState(0);
+  const [data, setData] = useState(null);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     api
-      .getAlerts({ page, pageSize: PAGE_SIZE })
-      .then((payload) => {
-        setRows(payload.rows ?? []);
-        setTotal(payload.total ?? 0);
-      })
-      .catch(() => {});
-  }, [page]);
+      .getAlerts({ page: 1, pageSize: MAX_ALERTS })
+      .then((payload) => setData({ rows: payload.rows ?? [], total: payload.total ?? 0 }))
+      .catch((e) => setError(e.message));
+  }, []);
 
-  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const safePage = Math.min(page, pageCount);
-
+  const rows = (data?.rows ?? []).map((r) => ({ ...r, text: JSON.stringify(r.alert_data, null, 2) }));
   return (
     <section>
       <h2>Alerts</h2>
-      <div className="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Timestamp</th>
-            <th>Alert Data</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <tr key={row.id}>
-              <td>{new Date(row.timestamp).toLocaleString()}</td>
-              <td>
-                <pre>{JSON.stringify(row.alert_data, null, 2)}</pre>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      </div>
-      <div className="row">
-        <button type="button" disabled={safePage <= 1} onClick={() => setPage((p) => p - 1)}>
-          Prev
-        </button>
-        <span>
-          Page {safePage}/{pageCount} ({total} total)
-        </span>
-        <button type="button" disabled={safePage >= pageCount} onClick={() => setPage((p) => p + 1)}>
-          Next
-        </button>
-      </div>
+      {error && <p>Could not load: {error}</p>}
+      {data && data.total > data.rows.length && (
+        <p className="muted">
+          There are {data.total.toLocaleString("en-US")} alerts; the newest {data.rows.length} are listed.
+        </p>
+      )}
+      <DataTable
+        rows={rows}
+        rowKey={(r) => r.id}
+        noun="alerts"
+        empty={data ? "No alerts yet." : "Loading…"}
+        initialSort={{ key: "timestamp", dir: -1 }}
+        columns={[
+          {
+            key: "timestamp",
+            label: "Timestamp",
+            value: (r) => new Date(r.timestamp).getTime(),
+            text: (r) => new Date(r.timestamp).toLocaleString()
+          },
+          { key: "text", label: "Alert data", sort: false, render: (r) => <pre>{r.text}</pre> }
+        ]}
+      />
     </section>
   );
 }

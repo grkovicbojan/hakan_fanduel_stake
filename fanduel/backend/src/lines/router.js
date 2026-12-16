@@ -16,7 +16,14 @@ import {
   saveGames,
   startTimes
 } from "./store.js";
-import { isTipicoUrl, parseTipicoGameList, parseTipicoPlayers, TIPICO_PLAYER_SECTIONS, tipicoGameId } from "./tipico.js";
+import {
+  isTipicoUrl,
+  parseTipicoGameList,
+  parseTipicoPlayers,
+  TIPICO_PLAYER_SECTIONS,
+  TIPICO_ROUND_MINUTES,
+  tipicoGameId
+} from "./tipico.js";
 
 const REFERENCE = "fanduel";
 const MARKETS = { points: "Player Points", double_double: "Double Double", triple_double: "Triple Double" };
@@ -26,7 +33,8 @@ const BOOKS = ["tipico"];
 export function ingestFanduelScrape(url, html) {
   const game = fanduelNbaGame(url);
   if (!game) return null;
-  const { sections, rows } = parseFanduelProps(html);
+  const { sections, rows, incomplete } = parseFanduelProps(html);
+  if (incomplete) return null;
   return ingestPage({ book: REFERENCE, ...game, pageUrl: url, at: new Date(), sections, rows });
 }
 
@@ -49,7 +57,7 @@ export function createLinesRouter() {
 
   // The Tipico collector extension sends Tipico pages here (public on api.weienwong.online, with its key).
   //   { kind: "list", url, html }  the NBA list page → saves the games, answers which game pages to open
-  //                                 and which page sections hold the player bets
+  //                                 and which page sections hold the player bets, and how often to come back
   //   { kind: "game", url, html }  one game's "Spieler" section → saves its prices
   router.post("/collect", async (req, res, next) => {
     try {
@@ -67,7 +75,8 @@ export function createLinesRouter() {
           .sort((a, b) => String(a.startTime).localeCompare(String(b.startTime)));
         return res.json({
           games: upcoming.map((g) => ({ url: g.url, name: g.gameName, startTime: g.startTime })),
-          playerSections: TIPICO_PLAYER_SECTIONS
+          playerSections: TIPICO_PLAYER_SECTIONS,
+          roundMinutes: TIPICO_ROUND_MINUTES
         });
       }
       if (kind === "game") {

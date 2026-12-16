@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.js';
+import DataTable from '../DataTable.jsx';
 import { utc } from '../format.js';
 
 // Admin only: who may log in, and which pages each user may open.
@@ -52,24 +53,22 @@ export default function Users() {
         </p>
         {msg && <div className={`banner ${msg[0]}`}>{msg[1]}</div>}
         {!data ? <p className="muted">Loading…</p> : (
-          <table>
-            <thead><tr><th>User</th><th>Pages</th><th>Password</th><th>Changed</th><th /></tr></thead>
-            <tbody>
-              {data.users.length === 0 && <tr><td colSpan={5} className="muted">No users yet.</td></tr>}
-              {data.users.map(u => (
-                <tr key={u.name}>
-                  <td><b>{u.name}</b></td>
-                  <td>{u.pages.length ? u.pages.map(label).join(', ') : <span className="muted">none</span>}</td>
-                  <td>{u.hasPassword ? 'set' : <span className="bad-text">not set: cannot log in</span>}</td>
-                  <td>{utc(u.updatedMs)}</td>
-                  <td className="actions">
+          <DataTable rows={data.users} rowKey={u => u.name} empty="No users yet." noun="users" initialSort={{ key: 'name', dir: 1 }}
+            columns={[
+              { key: 'name', label: 'User', render: u => <b>{u.name}</b> },
+              { key: 'pages', label: 'Pages', value: u => u.pages.map(label).join(', '),
+                render: u => (u.pages.length ? u.pages.map(label).join(', ') : <span className="muted">none</span>) },
+              { key: 'hasPassword', label: 'Password', text: u => (u.hasPassword ? 'set' : 'not set: cannot log in'),
+                render: u => (u.hasPassword ? 'set' : <span className="bad-text">not set: cannot log in</span>) },
+              { key: 'updatedMs', label: 'Changed', text: u => utc(u.updatedMs) },
+              { key: 'actions', label: '', sort: false, filter: false, className: () => 'actions',
+                render: u => (
+                  <>
                     <button onClick={() => edit(u)}>Edit</button>
                     <button className="danger" onClick={() => remove(u.name)}>Delete</button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                  </>
+                ) },
+            ]} />
         )}
       </div>
 

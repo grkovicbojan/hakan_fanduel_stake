@@ -123,9 +123,9 @@ export default function SpotChecks() {
           </div>
         </form>
         {candidates && (
-          <div className="scroll">
+          <div>
             <p className="small muted">{candidates.length} received within 10 minutes of the check time{form.event ? ` matching "${form.event}"` : ''}:</p>
-            <DataTable rows={candidates} rowKey={o => o.key} empty="Nothing received around that time." columns={[...CANDIDATE_COLUMNS,
+            <DataTable rows={candidates} rowKey={o => o.key} empty="Nothing received around that time." noun="candidates" columns={[...CANDIDATE_COLUMNS,
               { key: 'pick', label: '', sort: false, filter: false,
                 render: o => <button type="button" onClick={() => setForm({ ...form, found: 'yes', opportunityKey: o.key })}>This one</button> }]} />
           </div>
@@ -134,7 +134,7 @@ export default function SpotChecks() {
 
       <section className="card">
         <h2>Spot checks ({items.length})</h2>
-        <DataTable rows={items} rowKey={c => c.id} empty="No spot checks yet." columns={[...CHECK_COLUMNS,
+        <DataTable rows={items} rowKey={c => c.id} empty="No spot checks yet." noun="spot checks" columns={[...CHECK_COLUMNS,
           { key: 'delete', label: '', sort: false, filter: false, render: c => <button onClick={() => remove(c.id)}>Delete</button> }]} />
       </section>
     </>

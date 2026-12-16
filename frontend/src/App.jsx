@@ -60,7 +60,10 @@ export default function App() {
   return (
     <div className="app">
       <header>
-        <h1>BetBurger API test</h1>
+        <div className="brand">
+          <span className="brand-mark" aria-hidden>BB</span>
+          <h1>BetBurger API test</h1>
+        </div>
         <nav>
           {TABS.map(([id, label]) => (
             <button key={id} className={tab === id ? 'tab active' : 'tab'} onClick={() => setTab(id)}>{label}</button>
@@ -78,8 +81,8 @@ export default function App() {
         </nav>
         {me && <span className="muted small who">Logged in as <b>{me.name}</b>{me.isAdmin ? ' (admin)' : ''}</span>}
       </header>
-      <Banners status={status} error={error} />
       <main>
+        <Banners status={status} error={error} />
         {tab === 'status' && <Status status={status} refresh={refresh} />}
         {tab === 'live' && <Live feeds={status?.feeds ?? []} />}
         {tab === 'report' && <Report />}

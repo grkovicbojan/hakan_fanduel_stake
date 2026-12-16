@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import DataTable from "../components/DataTable.jsx";
 import { api } from "../lib/api.js";
 
 // Files written by scripts/pack-extension.mjs at build time. Admin only (the server enforces it).
@@ -58,32 +59,27 @@ function ExtensionCard({ ext }) {
           <b>Download {ext.zip}</b>
         </a>
       </p>
-      <div className="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>File</th>
-              <th>Size</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {ext.files.map((f) => (
-              <tr key={f.name}>
-                <td>
-                  <code>{f.name}</code>
-                </td>
-                <td>{(f.size / 1024).toFixed(1)} KB</td>
-                <td>
-                  <button type="button" onClick={() => setOpen(open === f.name ? "" : f.name)}>
-                    {open === f.name ? "Hide" : "View"}
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <DataTable
+        rows={ext.files}
+        rowKey={(f) => f.name}
+        noun="files"
+        pageSize={10}
+        columns={[
+          { key: "name", label: "File", render: (f) => <code>{f.name}</code> },
+          { key: "size", label: "Size", text: (f) => `${(f.size / 1024).toFixed(1)} KB` },
+          {
+            key: "view",
+            label: "",
+            sort: false,
+            filter: false,
+            render: (f) => (
+              <button type="button" onClick={() => setOpen(open === f.name ? "" : f.name)}>
+                {open === f.name ? "Hide" : "View"}
+              </button>
+            )
+          }
+        ]}
+      />
       {open && (
         <>
           <h3>{open}</h3>

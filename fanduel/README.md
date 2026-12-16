@@ -43,6 +43,11 @@ types (better line with similar or higher odds, same line with higher odds); cal
 - **FanDuel:** every NBA game page the extension sends to `/api/scrape` is also read by
   `lines/fanduelProps.js` ("Player Points", "<Player> - Alt Points", "Player Double Double",
   "Player Triple Double"). The old tables and the old comparison are not changed.
+  Full-game "25+ Points" offers are stored separately as `milestone` (Over 24.5). If the same price selection
+  is also offered as a main or alternative line, the comparison uses the best price. Quarter markets are excluded.
+  Sportsbook 1.2.0 rechecks the market list after opening it and clicks late "Show more" controls. If a supported
+  section is still closed or truncated, the backend skips the player snapshot. Earlier prices keep their original
+  timestamps and expire normally after 10 minutes.
 - **Storage:** new tables only, created on start: `line_games`, `line_odds` (current prices),
   `line_odds_history` and `line_mainline_history` (append-only, never deleted).
 - **Opening line:** marked as the opening line only when the tool saw it appear on a game page it was already
@@ -51,14 +56,21 @@ types (better line with similar or higher odds, same line with higher odds); cal
   old. Started games are hidden (start time from Stake's API, which this server already polls).
 - **Comparison rules:** `lines/compare.js`, pure functions.
 - **Tipico:** collected by its own extension, `extension-tipico/` (separate from the FanDuel Sportsbook extension), which
-  must run on a computer in Germany or Austria (Tipico blocks other countries, this server included). Every minute
-  it opens the NBA list in a pinned tab, then each game page, and posts to `POST /lines/collect` on
+  must run on a computer in Germany or Austria (Tipico blocks other countries, this server included). Every few
+  minutes (`TIPICO_ROUND_MINUTES` in `lines/tipico.js`, sent to the extension) it opens the NBA list in a pinned tab,
+  then each game page, and posts to `POST /lines/collect` on
   api.weienwong.online with the key `TIPICO_COLLECTOR_KEY` (fanduel/.env; written into the zip by
   `npm run pack:extension`, the copy in git stays empty).
   - List page: the games come from its JSON-LD (`lines/tipico.js` `parseTipicoGameList`).
   - Game page: the extension sends only the "Spieler" section. `parseTipicoPlayers` reads
     "<Player> (<Team>) Über/Unter 25,5 Punkte" (+ = over, - = under), "… Double-Double im Spiel?" and
     "… Triple-Double im Spiel?" (J = yes), and "… 25+ Punkte" as Over 24.5.
+  - Tipico 1.4.0 reports games without a player section, empty player sections and pages with odds rows but
+    no parsed prices separately. A page with no markets loaded counts as a load failure.
+
+After updating the packages, download the new ZIPs from the admin Extension page. Replace the files in each
+existing unpacked extension folder, reload it at `chrome://extensions` and reload the open game tabs.
+Check the reported extension versions and running status on the admin page.
 
 ## Remote control of the extensions (admin)
 

@@ -52,7 +52,7 @@ export default function Settings({ refresh }) {
           IDs: Pinnacle 1, Stoiximan 76, BetanoPE 729, BetanoPT 798.
         </p>
         <BookmakerLookup />
-        <DataTable rows={data.feeds} rowKey={f => f.id} className="form-table" columns={[
+        <DataTable rows={data.feeds} rowKey={f => f.id} className="form-table" noun="feeds" columns={[
           { key: 'label', label: 'Feed' },
           { key: 'enabled', label: 'On', text: f => (f.enabled ? 'yes' : 'no'),
             render: f => <input type="checkbox" checked={f.enabled} onChange={e => setFeed(f.id, 'enabled', e.target.checked)} /> },

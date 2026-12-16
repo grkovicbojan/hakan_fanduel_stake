@@ -1,5 +1,5 @@
 // Tipico collector: in one pinned tab, opens Tipico's NBA list, then each game page, and sends what it finds
-// to the server. A new round starts every minute (if the last one is finished).
+// to the server. A new round starts every few minutes (the server sets how many; 5 until it says).
 import { API_BASE, COLLECTOR_KEY, CONTROL_KEY, LIST_URL } from "./config.js";
 import { setupRemote } from "./remote.js";
 
@@ -8,6 +8,7 @@ const LOAD_TIMEOUT_MS = 30_000;
 const CONTENT_TIMEOUT_MS = 15_000;
 const STUCK_ROUND_MS = 10 * 60_000;
 const MAX_LOG = 40;
+const DEFAULT_ROUND_MINUTES = 5;
 
 const getState = async () => (await chrome.storage.local.get("state")).state ?? { running: false, log: [] };
 async function setState(patch) {
@@ -15,6 +16,12 @@ async function setState(patch) {
   await chrome.storage.local.set({ state });
   return state;
 }
+// Every round is a new set of page loads in the Tipico tab, so rounds are spaced out.
+async function scheduleRounds(minutes, firstInMs = 500) {
+  await chrome.alarms.create(ALARM, { periodInMinutes: minutes, when: Date.now() + firstInMs });
+}
+const roundMinutes = (state) => state.roundMinutes ?? DEFAULT_ROUND_MINUTES;
+
 async function log(message) {
   const state = await getState();
   const line = `${new Date().toLocaleTimeString()}  ${message}`;
@@ -23,8 +30,8 @@ async function log(message) {
 
 async function start(by) {
   if (!COLLECTOR_KEY) throw new Error("No collector key: download the extension again from the website's Extension page.");
-  await setState({ running: true, busySince: null });
-  await chrome.alarms.create(ALARM, { periodInMinutes: 1, when: Date.now() + 500 });
+  const state = await setState({ running: true, busySince: null });
+  await scheduleRounds(roundMinutes(state));
   await log(`Started${by}`);
 }
 async function stop(by) {
@@ -36,8 +43,9 @@ async function stop(by) {
 // Chrome may drop alarms when it restarts or the extension is reloaded, while "running" stays saved.
 // This runs on every service-worker start (the remote-control alarm wakes it every 30 s).
 async function keepAlarm() {
-  if ((await getState()).running && !(await chrome.alarms.get(ALARM))) {
-    await chrome.alarms.create(ALARM, { periodInMinutes: 1, when: Date.now() + 500 });
+  const state = await getState();
+  if (state.running && !(await chrome.alarms.get(ALARM))) {
+    await scheduleRounds(roundMinutes(state));
     await log("Started again (Chrome restarted or the extension was reloaded)");
   }
 }
@@ -58,7 +66,7 @@ setupRemote({
     return {
       running: Boolean(state.running),
       url: LIST_URL,
-      summary: r ? `Last round ${new Date(r.endedAt).toISOString()}: ${r.pages} of ${r.games} games, ${r.prices} prices, ${r.errors} errors` : "No round yet",
+      summary: r ? `Last round ${new Date(r.endedAt).toISOString()}: ${roundSummary(r)}` : "No round yet",
       log: (state.log ?? []).slice(0, 15)
     };
   },
@@ -82,18 +90,32 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === ALARM) void round();
 });
 
+function roundSummary(r) {
+  const detail = r.noSection == null ? "" :
+    ", " + r.noSection + " without player section, " + r.emptySection + " empty sections, " + r.unparsed + " unparsed pages";
+  return r.pages + " of " + r.games + " games, " + r.prices + " prices, " + r.errors + " errors" + detail;
+}
+
 async function round() {
   const state = await getState();
   if (!state.running) return;
   if (state.busySince && Date.now() - state.busySince < STUCK_ROUND_MS) return; // the last round is still going
   await setState({ busySince: Date.now() });
-  const summary = { startedAt: Date.now(), games: 0, pages: 0, prices: 0, errors: 0 };
+  const summary = { startedAt: Date.now(), games: 0, pages: 0, prices: 0, errors: 0, noSection: 0, emptySection: 0, unparsed: 0 };
   try {
     const tabId = await ensureTab(state.tabId);
     const list = await visit(tabId, LIST_URL, "list");
-    // The server also says which page sections hold the player bets, so a renamed section needs no new extension.
-    const { games, playerSections } = await send("list", LIST_URL, list.html);
+    // The server also says which page sections hold the player bets and how often to come back, so these
+    // can change without a new extension.
+    const { games, playerSections, roundMinutes: minutes } = await send("list", LIST_URL, list.html);
     summary.games = games.length;
+    const alarm = await chrome.alarms.get(ALARM);
+    // No alarm means the collector was stopped meanwhile: leave it stopped.
+    if (alarm && Number.isFinite(minutes) && minutes >= 1 && minutes <= 60 && alarm.periodInMinutes !== minutes) {
+      await setState({ roundMinutes: minutes });
+      await scheduleRounds(minutes, minutes * 60_000);
+      await log(`Rounds now every ${minutes} min`);
+    }
     const notes = new Set();
     for (const game of games) {
       if (!(await getState()).running) break;
@@ -107,14 +129,19 @@ async function round() {
         summary.pages += 1;
         summary.prices += answer.rows ?? 0;
         if (page.note) notes.add(page.note);
-        else if (page.html && !answer.rows) notes.add("A player section was found, but the server read no prices from it");
+        if (!page.html) summary.noSection++;
+        else if (!page.html.includes('data-testid="odds-row"')) summary.emptySection++;
+        else if (!answer.rows) {
+          summary.unparsed++;
+          notes.add(game.name + ": player odds rows found but no supported prices parsed");
+        }
       } catch (error) {
         summary.errors += 1;
         await log(`${game.name}: ${error.message}`);
       }
     }
     for (const note of notes) await log(note);
-    await log(`Round done: ${summary.pages} of ${summary.games} games, ${summary.prices} prices`);
+    await log("Round done: " + roundSummary(summary));
   } catch (error) {
     summary.errors += 1;
     await log(`Round failed: ${error.message}`);
@@ -184,6 +211,7 @@ async function readPage(kind, timeoutMs, playerSections) {
   }
   // Game page: wait for the markets, then take the player sections ("Spieler").
   while (Date.now() < until && !document.querySelector('[data-testid="odds-row"]')) await sleep(500);
+  if (!document.querySelector('[data-testid="odds-row"]')) return { ok: false, error: "No markets loaded on the game page" };
   await sleep(1000);
   const HEADER = '[data-testid="market-grouping-category-header"]';
   const wanted = new RegExp(playerSections, "i");
@@ -198,7 +226,8 @@ async function readPage(kind, timeoutMs, playerSections) {
     before.at(-1)?.scrollIntoView({ block: "end" });
     window.scrollTo(0, document.documentElement.scrollHeight);
     await sleep(500);
-    if (groups().length === before.length) break;
+    // A stable first paint may still be waiting for the player section.
+    if (i >= 3 && groups().length === before.length) break;
   }
   // Some pages keep the player bets on a tab of their own.
   if (!players().length) {
@@ -218,7 +247,11 @@ async function readPage(kind, timeoutMs, playerSections) {
     group.querySelector(HEADER)?.click();
     opened = true;
   }
-  if (opened) await sleep(1500);
+  if (opened) {
+    const readyBy = Date.now() + 4000;
+    await sleep(1500);
+    while (Date.now() < readyBy && !players().some((g) => g.querySelector('[data-testid="odds-row"]'))) await sleep(500);
+  }
 
   // A section inside another player section is already part of it.
   const found = players().filter((g, _, all) => !all.some((other) => other !== g && other.contains(g)));

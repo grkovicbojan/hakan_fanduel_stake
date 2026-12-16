@@ -12,6 +12,8 @@ import { decodeEntities, playerKey, teamsKey } from "./normalize.js";
 
 /** Game-page sections that hold the player bets (a pattern; the extension gets it from the server). */
 export const TIPICO_PLAYER_SECTIONS = "spieler";
+/** Minutes between the extension's rounds (each round reloads the list and every game page once). */
+export const TIPICO_ROUND_MINUTES = 5;
 
 export function isTipicoUrl(url) {
   try {

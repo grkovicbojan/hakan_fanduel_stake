@@ -110,6 +110,36 @@ test("FanDuel page: main, alt, double double, triple double", () => {
   assert.equal(rows[3].odds, 2.24);
 });
 
+test("whole-game points milestones accept both label formats and share comparison lines with explicit alts", () => {
+  const market = (title, ...labels) =>
+    '<li data-market="points"><div aria-label="' + title + '" role="button" aria-expanded="true"></div>' +
+    labels.map((label) => '<div aria-label="' + label + '" role="button" aria-selected="false"></div>').join("") + "</li>";
+  const { rows } = parseFanduelProps(
+    market("25+ Points", "25+ Points, Al A, +120", "Bo B, -115", "20+ Points, Wrong Line, +110") +
+    market("Al A - Alt Points", "Al A - Alt Points, 24.5 Over, +105 Odds") +
+    market("1st Quarter - To Score 5+ Points", "Al A, +100") +
+    market("5+ Threes", "Bo B, +500")
+  );
+  assert.deepEqual(rows.map((r) => [r.playerKey, r.source, r.line, r.side]), [
+    ["ala", "milestone", 24.5, "over"], ["bob", "milestone", 24.5, "over"], ["ala", "alt", 24.5, "over"]
+  ]);
+  const offers = fanduelOffers(rows).filter((r) => r.playerKey === "ala");
+  assert.equal(offers.length, 2);
+  assert.equal(offers.find((r) => r.side === "over").odds, 2.2);
+  assert.equal(offers.find((r) => r.side === "under").calculated, true);
+});
+
+test("only unfinished player markets invalidate the FanDuel snapshot", () => {
+  const partial = '<li><div aria-label="Player Points" role="button" aria-expanded="true"></div>' +
+    '<button aria-label="Al A, Over 24.5, -110 Odds" role="button" aria-selected="false"></button>' +
+    '<button aria-label="Show more"></button></li>';
+  assert.equal(parseFanduelProps(partial).incomplete, true);
+  assert.equal(parseFanduelProps(partial.replace("Player Points", "Winning Margin")).incomplete, false);
+  const expanded = partial.replace("Show more", "Show less");
+  assert.equal(parseFanduelProps(expanded).rows.length, 1);
+  assert.equal(parseFanduelProps(expanded.replace('aria-expanded="true"', 'aria-expanded="false"')).incomplete, true);
+});
+
 test("names: players, teams and FanDuel game URLs", () => {
   assert.equal(playerKey("Nikola Jokić"), "nikolajokic");
   assert.equal(playerKey("Jaren Jackson Jr."), "jarenjackson");

@@ -8,7 +8,7 @@ const { env } = await import("../../src/config/env.js");
 if (!/_test$/.test(env.dbName)) throw new Error(`Refusing to run: database "${env.dbName}" does not end in _test`);
 const { pool } = await import("../../src/db/pool.js");
 const store = await import("../../src/lines/store.js");
-const { createLinesRouter } = await import("../../src/lines/router.js");
+const { createLinesRouter, ingestFanduelScrape } = await import("../../src/lines/router.js");
 const express = (await import("express")).default;
 
 const T0 = Date.now() - 5 * 60_000;
@@ -156,4 +156,25 @@ test("/lines/collect: key required, game list saved, a game's player prices save
   } finally {
     server.close();
   }
+});
+
+test("partial FanDuel pages preserve previous prices, expiry and main-line history", async () => {
+  const url = "https://sportsbook.fanduel.com/basketball/nba/utah-jazz-@-chicago-bulls-888";
+  const main = '<li><div aria-label="Player Points" role="button" aria-expanded="true"></div>' +
+    '<div aria-label="Al A, Over 24.5, -110 Odds" role="button" aria-selected="false"></div>';
+  const second = '<div aria-label="Bo B, Over 15.5, -110 Odds" role="button" aria-selected="false"></div>';
+  const extra = '<li><div aria-label="25+ Points" role="button" aria-expanded="true"></div>' +
+    '<div aria-label="Al A, +150" role="button" aria-selected="false"></div></li>';
+  const saved = await ingestFanduelScrape(url, main + second + "</li>" + extra);
+  assert.equal(saved.inserted, 3);
+  assert.equal(saved.mainlineChanges, 2);
+  const snapshot = async () => (await pool.query(
+    "SELECT player_key, source, line, gone_at, last_seen_at FROM line_odds WHERE game_id='888' ORDER BY player_key, source"
+  )).rows;
+  const before = await snapshot();
+  await ingestFanduelScrape(url, main.replace("24.5", "25.5") + '<button aria-label="Show more"></button></li>');
+  assert.deepEqual(await snapshot(), before);
+  assert.equal((await store.activeLines()).filter((r) => r.game_id === "888").length, 3);
+  assert.equal((await store.mainlineHistory("fanduel", "888", "ala")).length, 1);
+  assert.equal((await pool.query("SELECT * FROM line_odds_history WHERE game_id='888'")).rowCount, 3);
 });

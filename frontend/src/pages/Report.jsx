@@ -30,7 +30,7 @@ function Top({ title, list }) {
   return (
     <div>
       <h4>{title}</h4>
-      <DataTable rows={list} rowKey={x => x.name} columns={TOP_COLUMNS} pageSize={10} />
+      <DataTable rows={list} rowKey={x => x.name} columns={TOP_COLUMNS} pageSize={10} initialSort={{ key: 'count', dir: -1 }} />
     </div>
   );
 }
@@ -61,7 +61,7 @@ function Feed({ f }) {
         { label: 'Observed lifetime (confirmed gone)', s: f.timing.lifetimeSec, fmt: seconds },
         { label: 'Percent when first seen', s: f.opportunities.percentAtFirstSight, fmt: x => pct(x) },
         { label: 'Missing per incomplete search (BetBurger total minus received)', s: f.cycles.knownMissingPerIncompleteCycle, fmt: int },
-      ]} rowKey={r => r.label} columns={STAT_COLUMNS} />
+      ]} rowKey={r => r.label} columns={STAT_COLUMNS} noun="measures" />
       <p className="small">
         Follow-up requests: {int(f.cycles.followUpRequests)}, which brought {int(f.cycles.followUpNewItems)} new and{' '}
         {int(f.cycles.followUpRepeats)} repeated items · seen in one request only: {int(f.timing.seenOnce)} ({share(f.timing.seenOnceShare)} of confirmed gone) ·
@@ -79,7 +79,7 @@ function Feed({ f }) {
       {f.availability.gaps.length > 0 && (
         <details>
           <summary>Gaps longer than {f.availability.gapThresholdSec} s ({f.availability.gapCount})</summary>
-          <DataTable rows={f.availability.gaps} rowKey={g => g.from} columns={GAP_COLUMNS} />
+          <DataTable rows={f.availability.gaps} rowKey={g => g.from} columns={GAP_COLUMNS} noun="gaps" />
         </details>
       )}
     </section>
@@ -156,8 +156,11 @@ export default function Report() {
               <dl>{Object.entries(report.definitions).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
             </details>
             <details>
-              <summary>Events in this period ({report.events.length})</summary>
-              <DataTable rows={report.events} rowClass={e => `event ${e.level}`} columns={EVENT_COLUMNS} />
+              <summary>
+                Events in this period ({report.eventsTotal ?? report.events.length}
+                {report.eventsTotal > report.events.length ? `; the newest ${report.events.length} are listed` : ''})
+              </summary>
+              <DataTable rows={report.events} rowClass={e => `event ${e.level}`} columns={EVENT_COLUMNS} noun="events" />
             </details>
           </section>
         </>

@@ -756,3 +756,173 @@ pre.source {
   color: var(--bad-text);
   font-weight: 600;
 }
+
+/* ---- tables with pages, sorting and search (components/DataTable.jsx) ---- */
+.dt {
+  margin-top: 12px;
+}
+.dt-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-bottom: none;
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+.dt-bar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.dt-bar input.dt-search {
+  width: 260px;
+}
+.dt-bar .dt-count {
+  margin-left: auto;
+}
+.dt-count {
+  color: var(--muted);
+  font-size: 13px;
+}
+.dt-count b {
+  color: var(--text);
+  font-weight: 600;
+}
+.dt-scroll {
+  width: 100%;
+  max-height: 72vh;
+  overflow: auto;
+  background: var(--card);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+}
+.dt-scroll thead tr.filters th {
+  top: 38px;
+  padding: 0 8px 8px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.dt-scroll tr.filters input:not([type="checkbox"]) {
+  width: 100%;
+  min-width: 70px;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 400;
+  box-shadow: none;
+}
+.dt-scroll tbody tr:nth-child(even) td {
+  background: #fcfcfd;
+}
+.dt-scroll tbody tr:hover td {
+  background: #f5f8ff;
+}
+.dt-scroll tbody tr.row-new td {
+  background: var(--warn-bg);
+}
+.dt-empty {
+  padding: 28px 12px !important;
+  color: var(--muted);
+  text-align: center !important;
+}
+button.th-sort {
+  height: auto;
+  padding: 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+  font: inherit;
+  color: inherit;
+  font-weight: 600;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  white-space: nowrap;
+}
+button.th-sort:hover:not(:disabled) {
+  background: none;
+  color: var(--text);
+}
+.th-sort .arrow {
+  margin-left: 4px;
+  color: #b0b7c3;
+}
+th[aria-sort] .th-sort,
+th[aria-sort] .th-sort .arrow {
+  color: var(--accent);
+}
+.dt-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 14px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-top: none;
+  border-radius: 0 0 var(--radius) var(--radius);
+}
+.dt-pages {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.dt-pages button {
+  height: 30px;
+  min-width: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+.dt-pages button.dt-page.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.dt-gap {
+  padding: 0 4px;
+  color: var(--muted);
+}
+.dt-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.dt-size select {
+  height: 30px;
+  padding: 0 8px;
+}
+button.link {
+  height: auto;
+  padding: 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+  color: var(--accent);
+  font-weight: 600;
+}
+button.link:hover:not(:disabled) {
+  background: none;
+  text-decoration: underline;
+}
+.trend-up {
+  color: var(--ok-text);
+}
+.trend-down {
+  color: var(--bad-text);
+}
+@media (max-width: 700px) {
+  .dt-bar input.dt-search {
+    width: 100%;
+  }
+  .dt-bar .dt-count {
+    margin-left: 0;
+  }
+}

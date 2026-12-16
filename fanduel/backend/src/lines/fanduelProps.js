@@ -6,29 +6,40 @@
 //   "Player Double Double"       yes only:              "Jayson Tatum, +124"
 //   "Player Triple Double"       yes only:              "Nikola Jokic, +150"
 //
-// Other markets on the page (rebounds, "25+ Points" milestones, quarters, …) are not read.
+//   "25+ Points"                whole-game milestone, equivalent to Over 24.5
+// Keep milestones separate from explicit alt prices in storage. fanduelOffers picks the best per side.
 import { americanToDecimal, decodeEntities, playerKey } from "./normalize.js";
 
-const HEADER = /aria-label="([^"]+)" role="button" aria-expanded="(?:true|false)"/;
+const HEADER = /aria-label="([^"]+)" role="button" aria-expanded="(true|false)"/;
 const PRICE = /aria-label="([^"]+)" role="button" aria-selected="(?:true|false)"/g;
 
 const MAIN = /^(.+), (Over|Under) (\d+(?:\.\d+)?), ([+-]?\d+|EVEN) Odds$/i;
 const ALT = /^(.+) - Alt Points, (\d+(?:\.\d+)?) (Over|Under), ([+-]?\d+|EVEN) Odds$/i;
+const MILESTONE = /^([1-9]\d*)\+ Points$/;
+const MILESTONE_PRICE = /^(?:(\d+)\+ Points, )?([^,]+), ([+−-]?\d+|EVEN)(?: Odds)?$/i;
 const YES = /^(.+), ([+-]?\d+|EVEN)$/i;
 const COMBOS = { "Player Double Double": "double_double", "Player Triple Double": "triple_double" };
 
 /**
- * @returns {{ sections: string[], rows: Array<{ section: string, source: string, market: string, side: string,
+ * @returns {{ incomplete: boolean, sections: string[], rows: Array<{ section: string, source: string, market: string, side: string,
  *   line: number, odds: number, playerKey: string, playerName: string }> }}
  * A section is listed only when it had at least one price, so a market that did not load is not taken as removed.
  */
 export function parseFanduelProps(html) {
   const rows = [];
   const sections = new Set();
-  for (const chunk of String(html || "").split("<li>")) {
+  for (const [, chunk] of String(html || "").matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)) {
     const head = chunk.match(HEADER);
     if (!head) continue;
     const title = decodeEntities(head[1]).trim();
+    const alt = title.match(/^(.+) - Alt Points$/);
+    const milestone = title.match(MILESTONE);
+    const combo = Object.hasOwn(COMBOS, title) && COMBOS[title];
+    if (title !== "Player Points" && !alt && !milestone && !combo) continue;
+    // A partial snapshot must not move the game's completeness timestamp or mark absent players gone.
+    if (head[2] === "false" || /aria-label="Show more"/i.test(chunk)) {
+      return { incomplete: true, sections: [], rows: [] };
+    }
     const labels = [...chunk.matchAll(PRICE)].map((m) => decodeEntities(m[1]).trim());
 
     if (title === "Player Points") {
@@ -41,7 +52,17 @@ export function parseFanduelProps(html) {
       continue;
     }
 
-    const alt = title.match(/^(.+) - Alt Points$/);
+    if (milestone) {
+      const threshold = Number(milestone[1]);
+      for (const label of labels) {
+        const m = label.match(MILESTONE_PRICE);
+        if (!m || (m[1] && Number(m[1]) !== threshold)) continue;
+        const odds = americanToDecimal(m[3]);
+        if (odds) push("milestone:" + threshold, "milestone", "points", "over", threshold - 0.5, odds, m[2]);
+      }
+      continue;
+    }
+
     if (alt) {
       for (const label of labels) {
         const m = label.match(ALT);
@@ -52,7 +73,6 @@ export function parseFanduelProps(html) {
       continue;
     }
 
-    const combo = COMBOS[title];
     if (combo) {
       for (const label of labels) {
         const m = label.match(YES);
@@ -62,7 +82,7 @@ export function parseFanduelProps(html) {
       }
     }
   }
-  return { sections: [...sections], rows };
+  return { incomplete: false, sections: [...sections], rows };
 
   function push(section, source, market, side, line, odds, name) {
     const key = playerKey(name);

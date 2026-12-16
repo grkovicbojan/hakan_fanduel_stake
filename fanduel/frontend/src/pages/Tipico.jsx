@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
+import DataTable from "../components/DataTable.jsx";
 import { api } from "../lib/api.js";
 
 // FanDuel compared with Tipico by line (client requirements, December 2026).
 const BOOK = "tipico";
 const BOOK_NAME = "Tipico";
 const REFRESH_MS = 15_000;
-const PAGE_SIZE = 100;
 
 const odds = (v) => (v == null ? "–" : Number(v).toFixed(4));
 const signed = (v, digits) => (v == null ? "–" : `${v > 0 ? "+" : ""}${Number(v).toFixed(digits)}`);
@@ -19,6 +19,8 @@ const ago = (v) => {
 };
 const side = (s) => (s === "yes" ? "Yes" : s === "over" ? "Over" : "Under");
 const opening = (r) => (r.openingLine == null ? "–" : r.openingCaptured ? `${r.openingLine}` : `${r.openingLine} (first recorded)`);
+const ms = (v) => (v ? new Date(v).getTime() : null);
+const isPoints = (r) => r.market === "Player Points";
 
 export default function Tipico() {
   const [view, setView] = useState("compare");
@@ -79,10 +81,8 @@ const diffClass = (v) => (v > 0 ? "num pos" : v < 0 ? "num neg" : "num");
 function Comparisons({ onHistory }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
-  const [q, setQ] = useState("");
   const [type, setType] = useState("all");
   const [market, setMarket] = useState("all");
-  const [page, setPage] = useState(1);
 
   useEffect(() => {
     let alive = true;
@@ -99,108 +99,106 @@ function Comparisons({ onHistory }) {
     };
   }, []);
 
-  const rows = useMemo(() => {
-    const text = q.trim().toLowerCase();
-    return (data?.rows ?? []).filter(
-      (r) =>
-        (type === "all" ||
-          (type === "better" && r.type.startsWith("better")) ||
-          (type === "same" && r.type === "same_higher") ||
-          (type === "combo" && r.type === "combo_higher")) &&
-        (market === "all" || r.market === market) &&
-        (!text || `${r.player} ${r.game}`.toLowerCase().includes(text))
-    );
-  }, [data, q, type, market]);
-  useEffect(() => setPage(1), [q, type, market]);
-  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
-  const shown = rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const rows = useMemo(
+    () =>
+      (data?.rows ?? []).filter(
+        (r) =>
+          (type === "all" ||
+            (type === "better" && r.type.startsWith("better")) ||
+            (type === "same" && r.type === "same_higher") ||
+            (type === "combo" && r.type === "combo_higher")) &&
+          (market === "all" || r.market === market)
+      ),
+    [data, type, market]
+  );
+
+  const columns = [
+    { key: "game", label: "Game" },
+    { key: "startTime", label: "Start", value: (r) => ms(r.startTime), text: (r) => when(r.startTime) },
+    { key: "player", label: "Player" },
+    { key: "market", label: "Market" },
+    { key: "side", label: "Side", text: (r) => side(r.side) },
+    { key: "fdLine", label: "FanDuel line", className: () => "num", text: (r) => r.fdLine ?? "–" },
+    { key: "fdOdds", label: "FanDuel odds", className: () => "num", text: (r) => odds(r.fdOdds) },
+    {
+      key: "fdCalculated",
+      label: "Odds type",
+      text: (r) => (r.fdCalculated ? "Calculated Odds" : "Original"),
+      render: (r) => (r.fdCalculated ? <span className="badge badge--calc">Calculated Odds</span> : "Original")
+    },
+    { key: "book", label: "Book", text: () => BOOK_NAME },
+    { key: "otherLine", label: `${BOOK_NAME} line`, className: () => "num", text: (r) => r.otherLine ?? "–" },
+    { key: "otherOdds", label: `${BOOK_NAME} odds`, className: () => "num", text: (r) => odds(r.otherOdds) },
+    { key: "lineDiff", label: "Line diff", className: (r) => diffClass(r.lineDiff), text: (r) => signed(r.lineDiff, 1) },
+    { key: "oddsDiff", label: "Odds diff", className: (r) => diffClass(r.oddsDiff), text: (r) => signed(r.oddsDiff, 4) },
+    {
+      key: "type",
+      label: "Type",
+      text: (r) => r.typeLabel,
+      render: (r) => <span className={`badge badge--${r.type}`}>{r.typeLabel}</span>
+    },
+    { key: "updatedAt", label: "Last update", value: (r) => ms(r.updatedAt), text: (r) => when(r.updatedAt) },
+    { key: "openingLine", label: "FD opening line", value: (r) => (isPoints(r) ? r.openingLine : null), text: (r) => (isPoints(r) ? opening(r) : "–") },
+    {
+      key: "currentMainline",
+      label: "FD current main line",
+      value: (r) => (isPoints(r) ? r.currentMainline : null),
+      text: (r) => (isPoints(r) ? (r.currentMainline ?? "–") : "–")
+    },
+    {
+      key: "movement",
+      label: "Movement",
+      className: () => "num",
+      value: (r) => (isPoints(r) ? r.movement : null),
+      text: (r) => (isPoints(r) ? signed(r.movement, 1) : "–")
+    },
+    {
+      key: "history",
+      label: "",
+      sort: false,
+      filter: false,
+      render: (r) =>
+        isPoints(r) &&
+        r.mainlineEntries > 0 && (
+          <button type="button" className="linklike" onClick={() => onHistory(r)}>
+            History
+          </button>
+        )
+    }
+  ];
 
   return (
     <>
-      <div className="row dashboard-controls">
-        <input placeholder="Player or team" value={q} onChange={(e) => setQ(e.target.value)} />
-        <select value={type} onChange={(e) => setType(e.target.value)}>
-          <option value="all">All types</option>
-          <option value="better">Better line (higher or similar odds)</option>
-          <option value="same">Same line, higher odds</option>
-          <option value="combo">Double / Triple Double, higher odds</option>
-        </select>
-        <select value={market} onChange={(e) => setMarket(e.target.value)}>
-          <option value="all">All markets</option>
-          <option>Player Points</option>
-          <option>Double Double</option>
-          <option>Triple Double</option>
-        </select>
-        <span className="muted">
-          {rows.length} results{data ? ` · updated ${ago(data.generatedAt)}` : ""}
-        </span>
-      </div>
       {error && <p>Could not load: {error}</p>}
-      {data && !data.rows.length && (
-        <p className="muted">
-          No results now. Results appear when both FanDuel and {BOOK_NAME} have the same game and player, and {BOOK_NAME} has a
-          better line or a higher price. Games that have started are not shown.
-        </p>
-      )}
-      <div className="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Game</th>
-              <th>Start</th>
-              <th>Player</th>
-              <th>Market</th>
-              <th>Side</th>
-              <th>FanDuel line</th>
-              <th>FanDuel odds</th>
-              <th>Odds type</th>
-              <th>Book</th>
-              <th>{BOOK_NAME} line</th>
-              <th>{BOOK_NAME} odds</th>
-              <th>Line diff</th>
-              <th>Odds diff</th>
-              <th>Type</th>
-              <th>Last update</th>
-              <th>FD opening line</th>
-              <th>FD current main line</th>
-              <th>Movement</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map((r, i) => (
-              <tr key={`${r.fdGameId}|${r.playerKey}|${r.market}|${r.side}|${r.fdLine}|${r.otherLine}|${i}`}>
-                <td>{r.game}</td>
-                <td>{when(r.startTime)}</td>
-                <td>{r.player}</td>
-                <td>{r.market}</td>
-                <td>{side(r.side)}</td>
-                <td className="num">{r.fdLine ?? "–"}</td>
-                <td className="num">{odds(r.fdOdds)}</td>
-                <td>{r.fdCalculated ? <span className="badge badge--calc">Calculated Odds</span> : "Original"}</td>
-                <td>{BOOK_NAME}</td>
-                <td className="num">{r.otherLine ?? "–"}</td>
-                <td className="num">{odds(r.otherOdds)}</td>
-                <td className={diffClass(r.lineDiff)}>{signed(r.lineDiff, 1)}</td>
-                <td className={diffClass(r.oddsDiff)}>{signed(r.oddsDiff, 4)}</td>
-                <td><span className={`badge badge--${r.type}`}>{r.typeLabel}</span></td>
-                <td title={`Both prices checked ${ago(r.checkedAt)}`}>{when(r.updatedAt)}</td>
-                <td>{r.market === "Player Points" ? opening(r) : "–"}</td>
-                <td>{r.market === "Player Points" ? (r.currentMainline ?? "–") : "–"}</td>
-                <td className="num">{r.market === "Player Points" ? signed(r.movement, 1) : "–"}</td>
-                <td>
-                  {r.market === "Player Points" && r.mainlineEntries > 0 && (
-                    <button type="button" className="linklike" onClick={() => onHistory(r)}>
-                      History
-                    </button>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <Pager page={page} pages={pages} setPage={setPage} />
+      <DataTable
+        rows={rows}
+        rowKey={(r) => `${r.fdGameId}|${r.playerKey}|${r.market}|${r.side}|${r.fdLine}|${r.otherLine}|${r.otherOdds}`}
+        columns={columns}
+        noun="results"
+        pageSize={50}
+        empty={
+          data
+            ? `No results now. Results appear when both FanDuel and ${BOOK_NAME} have the same game and player, and ${BOOK_NAME} has a better line or a higher price. Games that have started are not shown.`
+            : "Loading…"
+        }
+        toolbar={
+          <>
+            <select value={type} onChange={(e) => setType(e.target.value)} aria-label="Result type">
+              <option value="all">All types</option>
+              <option value="better">Better line (higher or similar odds)</option>
+              <option value="same">Same line, higher odds</option>
+              <option value="combo">Double / Triple Double, higher odds</option>
+            </select>
+            <select value={market} onChange={(e) => setMarket(e.target.value)} aria-label="Market">
+              <option value="all">All markets</option>
+              <option>Player Points</option>
+              <option>Double Double</option>
+              <option>Triple Double</option>
+            </select>
+            {data && <span className="muted">Updated {ago(data.generatedAt)}</span>}
+          </>
+        }
+      />
       <p className="muted small">
         Line diff: how much better {BOOK_NAME}'s line is (Over: lower, Under: higher). Calculated Odds are not FanDuel prices: they
         are estimated fair odds for a side FanDuel does not offer (FanDuel odds × 1.07, then fair ÷ (fair − 1), an assumed 7%
@@ -213,9 +211,6 @@ function Comparisons({ onHistory }) {
 function Mainlines({ onHistory }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
-  const [q, setQ] = useState("");
-  const [sort, setSort] = useState("movement");
-  const [page, setPage] = useState(1);
 
   useEffect(() => {
     let alive = true;
@@ -232,71 +227,48 @@ function Mainlines({ onHistory }) {
     };
   }, []);
 
-  const rows = useMemo(() => {
-    const text = q.trim().toLowerCase();
-    const list = (data?.rows ?? []).filter((r) => !text || `${r.player} ${r.game}`.toLowerCase().includes(text));
-    const t = (v) => (v ? new Date(v).getTime() : Infinity);
-    return list.sort((a, b) =>
-      sort === "movement"
-        ? Math.abs(b.movement) - Math.abs(a.movement) || b.entries - a.entries
-        : sort === "recent"
-          ? t(b.lastChangeAt) - t(a.lastChangeAt)
-          : t(a.startTime) - t(b.startTime) || a.game.localeCompare(b.game) || a.player.localeCompare(b.player)
-    );
-  }, [data, q, sort]);
-  useEffect(() => setPage(1), [q, sort]);
-  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
-  const shown = rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const columns = [
+    { key: "game", label: "Game" },
+    { key: "startTime", label: "Start", value: (r) => ms(r.startTime), text: (r) => when(r.startTime) },
+    { key: "player", label: "Player" },
+    { key: "openingLine", label: "Opening line", className: () => "num", text: (r) => opening(r) },
+    { key: "currentMainline", label: "Current main line", className: () => "num" },
+    // Sorted by size, so the biggest moves (up or down) come first.
+    {
+      key: "movement",
+      label: "Total movement",
+      value: (r) => Math.abs(r.movement),
+      className: (r) => diffClass(r.movement),
+      text: (r) => signed(r.movement, 1)
+    },
+    { key: "entries", label: "Line changes", value: (r) => r.entries - 1 },
+    { key: "lastChangeAt", label: "Last change", value: (r) => ms(r.lastChangeAt), text: (r) => when(r.lastChangeAt) },
+    {
+      key: "history",
+      label: "",
+      sort: false,
+      filter: false,
+      render: (r) => (
+        <button type="button" className="linklike" onClick={() => onHistory(r)}>
+          History
+        </button>
+      )
+    }
+  ];
 
   return (
     <>
-      <div className="row dashboard-controls">
-        <input placeholder="Player or team" value={q} onChange={(e) => setQ(e.target.value)} />
-        <select value={sort} onChange={(e) => setSort(e.target.value)}>
-          <option value="movement">Biggest movement first</option>
-          <option value="recent">Latest change first</option>
-          <option value="game">By game start</option>
-        </select>
-        <span className="muted">{rows.length} players · FanDuel Player Points main lines, games seen in the last 2 days</span>
-      </div>
       {error && <p>Could not load: {error}</p>}
-      <div className="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Game</th>
-              <th>Start</th>
-              <th>Player</th>
-              <th>Opening line</th>
-              <th>Current main line</th>
-              <th>Total movement</th>
-              <th>Line changes</th>
-              <th>Last change</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map((r) => (
-              <tr key={`${r.fdGameId}|${r.playerKey}`}>
-                <td>{r.game}</td>
-                <td>{when(r.startTime)}</td>
-                <td>{r.player}</td>
-                <td className="num">{opening(r)}</td>
-                <td className="num">{r.currentMainline}</td>
-                <td className={diffClass(r.movement)}>{signed(r.movement, 1)}</td>
-                <td>{r.entries - 1}</td>
-                <td>{when(r.lastChangeAt)}</td>
-                <td>
-                  <button type="button" className="linklike" onClick={() => onHistory(r)}>
-                    History
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <Pager page={page} pages={pages} setPage={setPage} />
+      <DataTable
+        rows={data?.rows ?? []}
+        rowKey={(r) => `${r.fdGameId}|${r.playerKey}`}
+        columns={columns}
+        noun="players"
+        pageSize={50}
+        initialSort={{ key: "movement", dir: -1 }}
+        empty={data ? "No FanDuel main lines in the last 2 days." : "Loading…"}
+        toolbar={<span className="muted">FanDuel Player Points main lines, games seen in the last 2 days</span>}
+      />
       <p className="muted small">
         "First recorded" means the line was already on FanDuel when this tool first saw the game, so the real opening line is
         not known. A line is the opening line only when the tool saw it appear.
@@ -331,56 +303,31 @@ function HistoryModal({ item, onClose }) {
             Total movement: <b>{signed(last.line - first.line, 1)}</b>
           </p>
         )}
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Time</th>
-                <th>Line</th>
-                <th>Change</th>
-                <th>Over odds</th>
-                <th>Under odds</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(rows ?? []).map((r, i) => (
-                <tr key={i}>
-                  <td>
-                    {new Date(r.at).toLocaleString()}
-                    {i === 0 && <span className="muted"> · {r.is_opening ? "opening" : "first recorded"}</span>}
-                  </td>
-                  <td>{r.line}</td>
-                  <td>{i === 0 ? "–" : signed(r.line - rows[i - 1].line, 1)}</td>
-                  <td>{odds(r.over_odds)}</td>
-                  <td>{odds(r.under_odds)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          rows={(rows ?? []).map((r, i) => ({ ...r, n: i, change: i === 0 ? null : r.line - rows[i - 1].line }))}
+          rowKey={(r) => r.n}
+          noun="line changes"
+          pageSize={10}
+          empty={rows ? "No history yet." : "Loading…"}
+          columns={[
+            {
+              key: "at",
+              label: "Time",
+              value: (r) => ms(r.at),
+              text: (r) => `${new Date(r.at).toLocaleString()}${r.n === 0 ? ` · ${r.is_opening ? "opening" : "first recorded"}` : ""}`
+            },
+            { key: "line", label: "Line" },
+            { key: "change", label: "Change", text: (r) => signed(r.change, 1) },
+            { key: "over_odds", label: "Over odds", text: (r) => odds(r.over_odds) },
+            { key: "under_odds", label: "Under odds", text: (r) => odds(r.under_odds) }
+          ]}
+        />
         <div className="row">
           <button type="button" onClick={onClose}>
             Close
           </button>
         </div>
       </div>
-    </div>
-  );
-}
-
-function Pager({ page, pages, setPage }) {
-  if (pages <= 1) return null;
-  return (
-    <div className="row">
-      <button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)}>
-        Prev
-      </button>
-      <span>
-        Page {page}/{pages}
-      </span>
-      <button type="button" disabled={page >= pages} onClick={() => setPage(page + 1)}>
-        Next
-      </button>
     </div>
   );
 }

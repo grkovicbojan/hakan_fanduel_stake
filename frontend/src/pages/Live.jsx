@@ -50,7 +50,7 @@ function Details({ itemKey, onClose }) {
       <div className="row between"><h2>{d.eventName}</h2><button onClick={onClose}>Close</button></div>
       <p className="muted">{d.sport} · {d.league} · starts {utc(d.eventStartMs)} · BetBurger ID {d.key}</p>
       {d.legs ? (
-        <DataTable rows={d.legs} rowKey={l => l.betId} columns={LEG_COLUMNS} />
+        <DataTable rows={d.legs} rowKey={l => l.betId} columns={LEG_COLUMNS} noun="legs" />
       ) : (
         <p>
           {d.market}: {d.targetBookmaker} {odds(d.targetOdds)} against {d.referenceBookmaker}'s fair price {odds(d.referenceOdds)} ·
@@ -58,7 +58,7 @@ function Details({ itemKey, onClose }) {
         </p>
       )}
       <h3>Changes seen</h3>
-      <DataTable rows={d.changes} columns={CHANGE_COLUMNS} />
+      <DataTable rows={d.changes} columns={CHANGE_COLUMNS} noun="changes" initialSort={{ key: 'at_ms', dir: -1 }} />
       <details><summary>Raw fields</summary><pre>{JSON.stringify(d.snapshot, null, 2)}</pre></details>
     </section>
   );
@@ -66,7 +66,6 @@ function Details({ itemKey, onClose }) {
 
 export default function Live({ feeds }) {
   const [feed, setFeed] = useState('');
-  const [q, setQ] = useState('');
   const [items, setItems] = useState([]);
   const [error, setError] = useState(null);
   const [selected, setSelected] = useState(null);
@@ -76,7 +75,7 @@ export default function Live({ feeds }) {
     let alive = true;
     const load = async () => {
       try {
-        const r = await api.opportunities({ state: 'open', feed, q, limit: 2000 });
+        const r = await api.opportunities({ state: 'open', feed, limit: 2000 });
         if (alive) { setItems(r.items); setError(null); setNow(Date.now()); }
       } catch (e) {
         if (alive) setError(e.message);
@@ -85,27 +84,30 @@ export default function Live({ feeds }) {
     load();
     const t = setInterval(load, 3000);
     return () => { alive = false; clearInterval(t); };
-  }, [feed, q]);
+  }, [feed]);
 
   return (
     <>
       {selected && <Details itemKey={selected} onClose={() => setSelected(null)} />}
       <section className="card">
-        <div className="row">
-          <select value={feed} onChange={e => setFeed(e.target.value)}>
-            <option value="">All feeds</option>
-            {feeds.map(f => <option key={f.id} value={f.id}>{f.label}</option>)}
-          </select>
-          <input placeholder="Search event, league or market" value={q} onChange={e => setQ(e.target.value)} />
-          <span className="muted">{items.length} open now · refreshes every 3 s</span>
+        <div className="row between">
+          <h2>Open opportunities</h2>
+          <span className="muted small">Refreshes every 3 s</span>
         </div>
         {error && <p className="bad-text">{error}</p>}
         <p className="muted small">
           Valuebets: "Reference" is Pinnacle's price with the margin removed (BetBurger's fair price). Surebets: "Reference" is the
           Pinnacle leg's actual price. "Seen for" counts from the first time this tool received it. Click a column name to sort; type
-          under it to filter (for numbers: {'>1, <2'}; times in seconds).
+          under it to filter (for numbers: {'>1, <2'}; times in seconds). Click a row for its details.
         </p>
-        <DataTable rows={items} rowKey={o => o.key} columns={liveColumns(now)} empty="Nothing open right now."
+        <DataTable rows={items} rowKey={o => o.key} columns={liveColumns(now)} empty="Nothing open right now." noun="opportunities"
+          initialSort={{ key: 'percentLast', dir: -1 }}
+          toolbar={(
+            <select value={feed} onChange={e => setFeed(e.target.value)} aria-label="Feed">
+              <option value="">All feeds</option>
+              {feeds.map(f => <option key={f.id} value={f.id}>{f.label}</option>)}
+            </select>
+          )}
           rowClass={o => (selected === o.key ? 'selected clickable' : 'clickable')} onRowClick={o => setSelected(o.key)} />
       </section>
     </>

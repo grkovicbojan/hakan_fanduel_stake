@@ -102,7 +102,7 @@ export default function Status({ status, refresh }) {
 
       <section className="card">
         <h2>Feeds</h2>
-        <DataTable rows={status.feeds} rowKey={f => f.id} columns={feedColumns(status.serverTime)} />
+        <DataTable rows={status.feeds} rowKey={f => f.id} columns={feedColumns(status.serverTime)} noun="feeds" />
       </section>
 
       <section className="card">
@@ -115,7 +115,7 @@ export default function Status({ status, refresh }) {
 
       <section className="card">
         <h2>Recent events</h2>
-        <DataTable rows={status.events} pageSize={10} rowClass={e => `event ${e.level}`} columns={EVENT_COLUMNS} />
+        <DataTable rows={status.events} pageSize={10} rowClass={e => `event ${e.level}`} columns={EVENT_COLUMNS} noun="events" />
       </section>
     </>
   );

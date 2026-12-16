@@ -5,9 +5,7 @@
 
   const FAN_DUEL_HOST = "sportsbook.fanduel.com";
   const FAN_DUEL_EXPANDABLE_SELECTOR = "main ul li [aria-expanded]";
-  const FAN_DUEL_EXPANDABLE_SELECTOR_2ND = "main ul li [aria-expanded='false']";
-  const FAN_DUEL_SHOW_SELECTOR = "div [aria-label='Show more']";
-  const CLICK_TAG_TIME_MS = 2000;
+  const EXPAND_TIMEOUT_MS = 8000;
 
   function isFanDuelPage() {
     return window.location.hostname === FAN_DUEL_HOST;
@@ -28,21 +26,38 @@
       const nodes = document.querySelectorAll(FAN_DUEL_EXPANDABLE_SELECTOR);
       targetHitCount += nodes.length;
       if (!skipClicks && nodes.length > 0) {
-        const nodesToOpen = document.querySelectorAll(FAN_DUEL_EXPANDABLE_SELECTOR_2ND);
-        for (const element of nodesToOpen) {
-          element.click();
-        }
-        const showToOpen = document.querySelectorAll(FAN_DUEL_SHOW_SELECTOR);
-        for (const element of showToOpen) {
-          element.click();
-        }
-        if (nodesToOpen.length > 0 || showToOpen.length > 0) {
-          await sleep(CLICK_TAG_TIME_MS);
-        }
+        await expandMarkets();
       }
     }
 
     return targetHitCount;
+  }
+
+  // Opening an accordion mounts its "Show more" button asynchronously. Query the
+  // current DOM after each render, including when a button loads another batch.
+  async function expandMarkets() {
+    const deadline = Date.now() + EXPAND_TIMEOUT_MS;
+    let settleUntil = Date.now() + 400;
+    const clicked = new WeakMap();
+    do {
+      const list = findMarketList();
+      if (list) {
+        const buttons = list.querySelectorAll('[aria-expanded="false"], [aria-label="Show more"]');
+        if (!buttons.length && Date.now() >= settleUntil) return;
+        for (const button of buttons) {
+          if (!button.isConnected || button.getAttribute("aria-disabled") === "true") continue;
+          const more = button.getAttribute("aria-label") === "Show more";
+          // A previous click may have changed another button in this batch.
+          if (!more && button.getAttribute("aria-expanded") !== "false") continue;
+          const now = Date.now();
+          if (now - (clicked.get(button) ?? -Infinity) < 1000) continue;
+          clicked.set(button, now);
+          button.click();
+          settleUntil = Math.max(settleUntil, now + (more ? 1000 : 2000));
+        }
+      }
+      await sleep(250);
+    } while (Date.now() < deadline);
   }
 
   // The list of markets on a game page. FanDuel's class names change with every release, so the old

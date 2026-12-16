@@ -104,7 +104,7 @@ async function feedReport(db, feed, fromMs, toMs) {
     },
     availability: {
       gapThresholdSec: Math.round(threshold / 1000),
-      gaps: gaps.slice(-50),
+      gaps, // all of them, so the count shown and the table always agree
       gapCount: gaps.length,
       coveredShare: covered ? 1 - gapMs / covered : null,
     },
@@ -128,9 +128,14 @@ async function spotCheckReport(db, fromMs, toMs) {
   };
 }
 
+// The report lists at most this many events (the newest); eventsTotal says how many there were.
+const EVENT_LIMIT = 1000;
+
 export async function buildReport({ db, feeds, fromMs, toMs, meta }) {
   const events = await all(db, `SELECT at_ms, level, message FROM events_log WHERE at_ms BETWEEN $1 AND $2 AND level != 'debug'
-    ORDER BY at_ms DESC LIMIT 1000`, [fromMs, toMs]);
+    ORDER BY at_ms DESC LIMIT ${EVENT_LIMIT}`, [fromMs, toMs]);
+  const eventsTotal = events.length < EVENT_LIMIT ? events.length : Number((await all(db,
+    `SELECT count(*) AS n FROM events_log WHERE at_ms BETWEEN $1 AND $2 AND level != 'debug'`, [fromMs, toMs]))[0].n);
   return {
     generatedAt: iso(Date.now()),
     window: { from: iso(fromMs), to: iso(toMs) },
@@ -138,6 +143,7 @@ export async function buildReport({ db, feeds, fromMs, toMs, meta }) {
     feeds: await Promise.all(feeds.map(f => feedReport(db, f, fromMs, toMs))),
     spotChecks: await spotCheckReport(db, fromMs, toMs),
     events: events.map(e => ({ at: iso(e.at_ms), level: e.level, message: e.message })),
+    eventsTotal,
     definitions: DEFINITIONS,
   };
 }

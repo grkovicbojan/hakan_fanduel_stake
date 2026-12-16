@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import DataTable from "../components/DataTable.jsx";
 import { api } from "../lib/api.js";
 import { formatRemainingToStart } from "../lib/format.js";
-
-const PAGE_SIZE = 50;
 
 function keyOf(row) {
   return `${row.name}|${row.baseline_match_url}|${row.comparison_match_url}|${row.category}`;
@@ -88,17 +87,8 @@ export default function Dashboard() {
   const [disableOdds10mDeadline, setDisableOdds10mDeadline] = useState(false);
   const [thresholdInput, setThresholdInput] = useState("0");
   const [threshold, setThreshold] = useState(0);
-  const [filterEnabled, setFilterEnabled] = useState(true);
-  const [filter, setFilter] = useState("");
-  const [sortByArbitrageEnabled, setSortByArbitrageEnabled] = useState(true);
-  const [sortByNewlyAddedEnabled, setSortByNewlyAddedEnabled] = useState(true);
-  const [sortByRemainingEnabled, setSortByRemainingEnabled] = useState(true);
-  const [arbitrageOrder, setArbitrageOrder] = useState("desc");
-  const [newlyAddedOrder, setNewlyAddedOrder] = useState("desc");
-  const [remainingOrder, setRemainingOrder] = useState("desc");
   const [newlyAddedMinutesInput, setNewlyAddedMinutesInput] = useState("10");
   const [newlyAddedMinutes, setNewlyAddedMinutes] = useState(10);
-  const [page, setPage] = useState(1);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const applyThresholdFromInput = () => {
@@ -106,23 +96,20 @@ export default function Dashboard() {
     const next = Number.isFinite(n) ? Math.max(0, n) : 0;
     setThresholdInput(String(next));
     setThreshold(next);
-    setPage(1);
   };
   const applyNewlyAddedMinutesFromInput = () => {
     const n = Number.parseFloat(newlyAddedMinutesInput);
     const next = Number.isFinite(n) ? Math.max(0, n) : 0;
     setNewlyAddedMinutesInput(String(next));
     setNewlyAddedMinutes(next);
-    setPage(1);
   };
-  const appliedThreshold = filterEnabled ? threshold : 0;
 
   useEffect(() => {
-    activeThresholdRef.current = appliedThreshold;
+    activeThresholdRef.current = threshold;
     setCurrentOddsData([]);
     setOldOddsData([]);
     const applyPayload = (payload) => {
-      const payloadThreshold = Math.max(0, Number(payload?.threshold ?? appliedThreshold) || 0);
+      const payloadThreshold = Math.max(0, Number(payload?.threshold ?? threshold) || 0);
       // Ignore late updates from an older threshold subscription.
       if (payloadThreshold !== activeThresholdRef.current) return;
       setCurrentOddsData((prevCurrent) => {
@@ -133,15 +120,15 @@ export default function Dashboard() {
     };
 
     api
-      .getDashboard({ threshold: appliedThreshold })
+      .getDashboard({ threshold })
       .then(applyPayload)
-      .catch(() => { });
+      .catch(() => {});
     const pollId = window.setInterval(() => {
-      api.getDashboard({ threshold: appliedThreshold }).then(applyPayload).catch(() => { });
+      api.getDashboard({ threshold }).then(applyPayload).catch(() => {});
     }, 5000);
-    api.getDashboardWebsites().then(setWebsiteOverview).catch(() => { });
+    api.getDashboardWebsites().then(setWebsiteOverview).catch(() => {});
     return () => window.clearInterval(pollId);
-  }, [appliedThreshold]);
+  }, [threshold]);
 
   useEffect(() => {
     const onKeyDown = (event) => {
@@ -165,70 +152,74 @@ export default function Dashboard() {
     return map;
   }, [oldOddsData]);
 
-  const filtered = useMemo(() => {
-    if (!filterEnabled) return currentOddsData;
-    const q = filter.trim().toLowerCase();
-    if (!q) return currentOddsData;
-    return currentOddsData.filter((row) =>
-      [row.name, row.category, row.baseline_match_url, row.comparison_match_url]
-        .join(" ")
-        .toLowerCase()
-        .includes(q)
-    );
-  }, [filterEnabled, filter, currentOddsData]);
-
-  const sorted = useMemo(() => {
-    if (!sortByArbitrageEnabled && !sortByNewlyAddedEnabled && !sortByRemainingEnabled) return filtered;
-    const list = [...filtered];
-    const dirArb = arbitrageOrder === "asc" ? 1 : -1;
-    const dirNew = newlyAddedOrder === "asc" ? 1 : -1;
-    const dirRemain = remainingOrder === "asc" ? 1 : -1;
-    const createdSortValue = (row) => {
-      const t = new Date(row.timestamp).getTime();
-      if (!Number.isFinite(t)) return Number.NEGATIVE_INFINITY;
-      return t;
-    };
-    const remainingSortValue = (row) => {
-      const t = new Date(row.start_time).getTime();
-      return Number.isFinite(t) ? t : Number.POSITIVE_INFINITY;
-    };
-    list.sort((a, b) => {
-      if (sortByArbitrageEnabled) {
-        const arbA = Number(Number(a.arbitrage).toFixed(2));
-        const arbB = Number(Number(b.arbitrage).toFixed(2));
-        if (arbA !== arbB) return (arbA - arbB) * dirArb;
-      }
-      if (sortByNewlyAddedEnabled) {
-        const newA = createdSortValue(a);
-        const newB = createdSortValue(b);
-        if (newA !== newB) return (newA - newB) * dirNew;
-      }
-      if (sortByRemainingEnabled) {
-        const remA = remainingSortValue(a);
-        const remB = remainingSortValue(b);
-        if (remA !== remB) return (remA - remB) * dirRemain;
-      }
-      return 0;
-    });
-    return list;
-  }, [
-    filtered,
-    sortByArbitrageEnabled,
-    sortByNewlyAddedEnabled,
-    sortByRemainingEnabled,
-    arbitrageOrder,
-    newlyAddedOrder,
-    remainingOrder
-  ]);
-
-  const pageCount = Math.max(1, Math.ceil(sorted.length / PAGE_SIZE));
-  const safePage = Math.min(page, pageCount);
-  const pageRows = sorted.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
   const isNewlyAddedRow = (row) => {
     const createdMs = new Date(row.timestamp).getTime();
     if (!Number.isFinite(createdMs)) return false;
     return nowMs - createdMs <= newlyAddedMinutes * 60 * 1000;
   };
+  // Compared with the previous refresh (5 s ago): up, down, or unchanged.
+  const trendOf = (row) => {
+    const previous = oldMap.get(keyOf(row));
+    if (previous == null || Number(row.arbitrage) > Number(previous)) return "up";
+    return Number(row.arbitrage) < Number(previous) ? "down" : "same";
+  };
+  const ms = (v) => {
+    const t = new Date(v).getTime();
+    return Number.isFinite(t) ? t : null;
+  };
+  const time = (v) => (ms(v) == null ? "–" : new Date(v).toLocaleString());
+
+  const columns = [
+    {
+      key: "trend",
+      label: "Trend",
+      value: (r) => ({ up: 1, same: 0, down: -1 })[trendOf(r)],
+      text: (r) => trendOf(r),
+      render: (r) => {
+        const t = trendOf(r);
+        return t === "up" ? <span className="trend-up">▲</span> : t === "down" ? <span className="trend-down">▼</span> : "–";
+      }
+    },
+    { key: "name", label: "Name" },
+    {
+      key: "baseline_match_url",
+      label: "Baseline match",
+      sort: false,
+      render: (r) => (
+        <a href={r.baseline_match_url} target="_blank" rel="noopener noreferrer">
+          Open
+        </a>
+      )
+    },
+    {
+      key: "comparison_match_url",
+      label: "Comparison match",
+      sort: false,
+      render: (r) => (
+        <a href={r.comparison_match_url} target="_blank" rel="noopener noreferrer">
+          Open
+        </a>
+      )
+    },
+    { key: "category", label: "Category" },
+    { key: "arbitrage", label: "Arbitrage (%)", value: (r) => Number(r.arbitrage), text: (r) => Number(r.arbitrage).toFixed(4) },
+    {
+      key: "start_time",
+      label: "Remaining to start",
+      value: (r) => ms(r.start_time),
+      text: (r) => formatRemainingToStart(r.start_time, nowMs)
+    },
+    { key: "baseline_value", label: "Baseline value", value: (r) => Number(r.baseline_value), text: (r) => Number(r.baseline_value).toFixed(2) },
+    {
+      key: "comparison_value",
+      label: "Comparison value",
+      value: (r) => Number(r.comparison_value),
+      text: (r) => Number(r.comparison_value).toFixed(2)
+    },
+    { key: "baseline_timestamp", label: "Baseline time", value: (r) => ms(r.baseline_timestamp), text: (r) => time(r.baseline_timestamp) },
+    { key: "comparison_timestamp", label: "Comparison time", value: (r) => ms(r.comparison_timestamp), text: (r) => time(r.comparison_timestamp) },
+    { key: "timestamp", label: "Created at", value: (r) => ms(r.timestamp), text: (r) => time(r.timestamp) }
+  ];
 
   return (
     <section>
@@ -263,202 +254,57 @@ export default function Dashboard() {
         </div>
       )}
 
-      {detailWebsite != null ? (
-        <WebsiteDetail w={detailWebsite} onClose={() => setDetailWebsite(null)} />
-      ) : null}
+      {detailWebsite != null ? <WebsiteDetail w={detailWebsite} onClose={() => setDetailWebsite(null)} /> : null}
 
-      <h2>
-        Odds{" "}
-        {disableOdds10mDeadline ? "(all compared rows)" : "(last 10 minutes)"}
-      </h2>
-      <div className="row dashboard-controls">
-        <label>Arbitrage:</label>
-        <label>
-          <input
-            type="checkbox"
-            checked={sortByArbitrageEnabled}
-            onChange={(event) => {
-              setSortByArbitrageEnabled(event.target.checked);
-              setPage(1);
-            }}
-          />{" "}
-          Sort
-        </label>
-        <select
-          disabled={!sortByArbitrageEnabled}
-          value={arbitrageOrder}
-          onChange={(event) => {
-            setArbitrageOrder(event.target.value);
-            setPage(1);
-          }}
-        >
-          <option value="desc">Desc</option>
-          <option value="asc">Asc</option>
-        </select>
-
-        <label>Newly Added:</label>
-        <label>
-          <input
-            type="checkbox"
-            checked={sortByNewlyAddedEnabled}
-            onChange={(event) => {
-              setSortByNewlyAddedEnabled(event.target.checked);
-              setPage(1);
-            }}
-          />{" "}
-          Sort
-        </label>
-        <select
-          disabled={!sortByNewlyAddedEnabled}
-          value={newlyAddedOrder}
-          onChange={(event) => {
-            setNewlyAddedOrder(event.target.value);
-            setPage(1);
-          }}
-        >
-          <option value="desc">Desc</option>
-          <option value="asc">Asc</option>
-        </select>
-        <label>Remaining Time:</label>
-        <label>
-          <input
-            type="checkbox"
-            checked={sortByRemainingEnabled}
-            onChange={(event) => {
-              setSortByRemainingEnabled(event.target.checked);
-              setPage(1);
-            }}
-          />{" "}
-          Sort
-        </label>
-        <select
-          disabled={!sortByRemainingEnabled}
-          value={remainingOrder}
-          onChange={(event) => {
-            setRemainingOrder(event.target.value);
-            setPage(1);
-          }}
-        >
-          <option value="desc">Desc</option>
-          <option value="asc">Asc</option>
-        </select>
-
-        <label>
-          <input
-            type="checkbox"
-            checked={filterEnabled}
-            onChange={(event) => {
-              setFilterEnabled(event.target.checked);
-              setPage(1);
-            }}
-          />{" "}
-          Enable Filter
-        </label>
-        
-        <label>Threshold:</label>
-        <input
-          type="number"
-          min={0}
-          step="0.01"
-          placeholder="Threshold %"
-          disabled={!filterEnabled}
-          value={thresholdInput}
-          onChange={(event) => {
-            setThresholdInput(event.target.value);
-          }}
-          onBlur={applyThresholdFromInput}
-          onKeyDown={(event) => {
-            if (event.key !== "Enter") return;
-            event.preventDefault();
-            applyThresholdFromInput();
-          }}
-          title="Show rows where comparison odd > baseline odd * (1 + threshold/100)"
-        />
-        
-        <label>Newly Added Odd (minutes):</label>
-        <input
-          type="number"
-          min={0}
-          step="1"
-          value={newlyAddedMinutesInput}
-          onChange={(event) => setNewlyAddedMinutesInput(event.target.value)}
-          onBlur={applyNewlyAddedMinutesFromInput}
-          onKeyDown={(event) => {
-            if (event.key !== "Enter") return;
-            event.preventDefault();
-            applyNewlyAddedMinutesFromInput();
-          }}
-          title="Highlight rows created in last N minutes"
-        />
-        <label>Text:</label>
-        <input
-          placeholder="Filter matches/categories/urls"
-          disabled={!filterEnabled}
-          value={filter}
-          onChange={(event) => {
-            setFilter(event.target.value);
-            setPage(1);
-          }}
-        />
-
-      </div>
-      <div className="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Status</th>
-            <th>Name</th>
-            <th>BaselineMatchUrl</th>
-            <th>ComparisonMatchUrl</th>
-            <th>Category</th>
-            <th>Arbitrage(%)</th>
-            <th>Remaining To Start</th>
-            <th>BaselineValue</th>
-            <th>ComparisonValue</th>
-            <th>BaselineTime</th>
-            <th>ComparisonTime</th>
-            <th>CreatedAt</th>
-          </tr>
-        </thead>
-        <tbody>
-          {pageRows.map((row) => {
-            // Compared with the previous refresh (5 s ago): up, down, or unchanged.
-            const previous = oldMap.get(keyOf(row));
-            const trend = previous == null || row.arbitrage > previous ? "🔼" : row.arbitrage < previous ? "🔽" : "–";
-            return (
-              <tr
-                key={keyOf(row)}
-                style={isNewlyAddedRow(row) ? { backgroundColor: "#fffaeb" } : undefined}
-              >
-                <td>{trend}</td>
-                <td>{row.name}</td>
-                <td><a href={row.baseline_match_url} target="_blank" rel="noopener noreferrer">Base Match Url</a></td>
-                <td><a href={row.comparison_match_url} target="_blank" rel="noopener noreferrer">Compared Match Url</a></td>
-                <td>{row.category}</td>
-                <td>{Number(row.arbitrage).toFixed(4)}</td>
-                <td>{formatRemainingToStart(row.start_time, nowMs)}</td>
-                <td>{Number(row.baseline_value).toFixed(2)}</td>
-                <td>{Number(row.comparison_value).toFixed(2)}</td>
-                <td>{new Date(row.baseline_timestamp).toLocaleString()}</td>
-                <td>{new Date(row.comparison_timestamp).toLocaleString()}</td>
-                <td>{new Date(row.timestamp).toLocaleString()}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-      </div>
-      <div className="row">
-        <button type="button" disabled={safePage <= 1} onClick={() => setPage((p) => p - 1)}>
-          Prev
-        </button>
-        <span>
-          Page {safePage}/{pageCount}
-        </span>
-        <button type="button" disabled={safePage >= pageCount} onClick={() => setPage((p) => p + 1)}>
-          Next
-        </button>
-      </div>
+      <h2>Odds {disableOdds10mDeadline ? "(all compared rows)" : "(last 10 minutes)"}</h2>
+      <DataTable
+        rows={currentOddsData}
+        rowKey={keyOf}
+        columns={columns}
+        noun="odds"
+        pageSize={50}
+        initialSort={{ key: "arbitrage", dir: -1 }}
+        empty="No compared odds right now."
+        rowClass={(r) => (isNewlyAddedRow(r) ? "row-new" : "")}
+        toolbar={
+          <>
+            <label title="Show rows where comparison odd > baseline odd × (1 + threshold/100)">
+              Threshold (%)
+              <input
+                type="number"
+                min={0}
+                step="0.01"
+                style={{ width: 90 }}
+                value={thresholdInput}
+                onChange={(event) => setThresholdInput(event.target.value)}
+                onBlur={applyThresholdFromInput}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter") return;
+                  event.preventDefault();
+                  applyThresholdFromInput();
+                }}
+              />
+            </label>
+            <label title="Highlight rows created in the last N minutes">
+              Highlight new (min)
+              <input
+                type="number"
+                min={0}
+                step="1"
+                style={{ width: 80 }}
+                value={newlyAddedMinutesInput}
+                onChange={(event) => setNewlyAddedMinutesInput(event.target.value)}
+                onBlur={applyNewlyAddedMinutesFromInput}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter") return;
+                  event.preventDefault();
+                  applyNewlyAddedMinutesFromInput();
+                }}
+              />
+            </label>
+          </>
+        }
+      />
     </section>
   );
 }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import DataTable from "../components/DataTable.jsx";
 import { api } from "../lib/api.js";
 import { formatRemainingToStart } from "../lib/format.js";
 
@@ -213,54 +214,54 @@ export default function Settings() {
           Add
         </button>
       </div>
-      <div className="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Status</th>
-            <th>LastScraped</th>
-            <th>Url</th>
-            <th>Type</th>
-            <th>ScrapeInterval</th>
-            <th>RefreshInterval</th>
-            <th>Comparison List</th>
-            <th>Scrape type</th>
-            <th>API keys</th>
-            <th>Action</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => {
-            const mainAgo = Number.isFinite(row.lastScrapedAgoSeconds) ? row.lastScrapedAgoSeconds : null;
-            return (
-              <tr key={row.id}>
-                <td>{row.status === "ok" ? "🟢" : "🔴"}</td>
-                <td>{mainAgo === null ? "—" : `${mainAgo}s ago`}</td>
-                <td>{row.url}</td>
-                <td>{row.type}</td>
-                <td>{row.scrape_interval}</td>
-                <td>{row.refresh_interval}</td>
-                <td>{row.comparison_website_list}</td>
-                <td>{row.scrape_type}</td>
-                <td>
-                  {apiKeysConfiguredCount(row.api_keys) > 0
-                    ? `${apiKeysConfiguredCount(row.api_keys)} key(s)`
-                    : "—"}
-                </td>
-                <td>
-                  <button type="button" onClick={() => openEdit(row)}>
-                    Edit
-                  </button>{" "}
-                  <button type="button" onClick={() => remove(row.id)}>
-                    Delete
-                  </button>
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-      </div>
+      <DataTable
+        rows={rows}
+        rowKey={(r) => r.id}
+        noun="websites"
+        empty="No websites yet. Add one above."
+        columns={[
+          {
+            key: "status",
+            label: "Status",
+            text: (r) => (r.status === "ok" ? "ok" : "stale"),
+            render: (r) => <span className={r.status === "ok" ? "status-dot status-dot--ok" : "status-dot status-dot--stale"} />
+          },
+          {
+            key: "lastScrapedAgoSeconds",
+            label: "Last scraped",
+            value: (r) => (Number.isFinite(r.lastScrapedAgoSeconds) ? r.lastScrapedAgoSeconds : null),
+            text: (r) => (Number.isFinite(r.lastScrapedAgoSeconds) ? `${r.lastScrapedAgoSeconds}s ago` : "—")
+          },
+          { key: "url", label: "URL" },
+          { key: "type", label: "Type" },
+          { key: "scrape_interval", label: "Scrape interval (s)", value: (r) => Number(r.scrape_interval) },
+          { key: "refresh_interval", label: "Refresh interval (s)", value: (r) => Number(r.refresh_interval) },
+          { key: "comparison_website_list", label: "Comparison list" },
+          { key: "scrape_type", label: "Scrape type", text: (r) => (Number(r.scrape_type) === 1 ? "API (1)" : "Scrape (0)") },
+          {
+            key: "api_keys",
+            label: "API keys",
+            value: (r) => apiKeysConfiguredCount(r.api_keys),
+            text: (r) => (apiKeysConfiguredCount(r.api_keys) > 0 ? `${apiKeysConfiguredCount(r.api_keys)} key(s)` : "—")
+          },
+          {
+            key: "actions",
+            label: "Action",
+            sort: false,
+            filter: false,
+            render: (r) => (
+              <>
+                <button type="button" onClick={() => openEdit(r)}>
+                  Edit
+                </button>{" "}
+                <button type="button" onClick={() => remove(r.id)}>
+                  Delete
+                </button>
+              </>
+            )
+          }
+        ]}
+      />
 
       <h2>Match Info Based on Website</h2>
       <p className="muted small">
@@ -278,46 +279,45 @@ export default function Settings() {
             className={`match-website-group ${groupIdx % 2 === 1 ? "match-website-group--alt" : ""}`}
           >
             <div className="match-website-group__title">{website}</div>
-            <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th>Detailed Match Url</th>
-                  <th>ExtractedOddCount</th>
-                  <th>Remaining Time To Start</th>
-                  <th>LastScraped</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((item) => {
-                  const ago = Number.isFinite(item.lastScrapedAgoSeconds) ? item.lastScrapedAgoSeconds : null;
-                  const ok = item.status === "ok";
-                  return (
-                    <tr key={`${item.website}|${item.url}`}>
-                      <td>{item.name}</td>
-                      <td>
-                        <button
-                          type="button"
-                          className="linklike"
-                          onClick={() => setDetailMatchUrl(item.url)}
-                        >
-                          {item.url}
-                        </button>
-                      </td>
-                      <td>{item.extracted_odd_count ?? 0}</td>
-                      <td>{formatRemainingToStart(item.start_time, nowMs)}</td>
-                      <td>{ago === null ? "—" : `${ago}s ago`}</td>
-                      <td>
-                        <span className={ok ? "status-dot status-dot--ok" : "status-dot status-dot--stale"} />
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            </div>
+            <DataTable
+              rows={items}
+              rowKey={(item) => `${item.website}|${item.url}`}
+              noun="matches"
+              initialSort={{ key: "start_time", dir: 1 }}
+              columns={[
+                { key: "name", label: "Name" },
+                {
+                  key: "url",
+                  label: "Detailed match URL",
+                  render: (item) => (
+                    <button type="button" className="linklike" onClick={() => setDetailMatchUrl(item.url)}>
+                      {item.url}
+                    </button>
+                  )
+                },
+                { key: "extracted_odd_count", label: "Extracted odds", value: (item) => Number(item.extracted_odd_count ?? 0) },
+                {
+                  key: "start_time",
+                  label: "Remaining time to start",
+                  value: (item) => (item.start_time ? new Date(item.start_time).getTime() : null),
+                  text: (item) => formatRemainingToStart(item.start_time, nowMs)
+                },
+                {
+                  key: "lastScrapedAgoSeconds",
+                  label: "Last scraped",
+                  value: (item) => (Number.isFinite(item.lastScrapedAgoSeconds) ? item.lastScrapedAgoSeconds : null),
+                  text: (item) => (Number.isFinite(item.lastScrapedAgoSeconds) ? `${item.lastScrapedAgoSeconds}s ago` : "—")
+                },
+                {
+                  key: "status",
+                  label: "Status",
+                  text: (item) => (item.status === "ok" ? "ok" : "stale"),
+                  render: (item) => (
+                    <span className={item.status === "ok" ? "status-dot status-dot--ok" : "status-dot status-dot--stale"} />
+                  )
+                }
+              ]}
+            />
           </div>
         ))
       )}
@@ -414,26 +414,21 @@ export default function Settings() {
             {oddLoading ? (
               <p>Loading…</p>
             ) : oddRows.length > 0 ? (
-              <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Category</th>
-                    <th>Value</th>
-                    <th>Timestamp</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {oddRows.map((item, index) => (
-                    <tr key={`${item.url}|${item.category}|${index}`}>
-                      <td>{item.category}</td>
-                      <td>{item.value}</td>
-                      <td>{item.timestamp ? new Date(item.timestamp).toLocaleString() : "-"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              </div>
+              <DataTable
+                rows={oddRows}
+                noun="odds"
+                pageSize={10}
+                columns={[
+                  { key: "category", label: "Category" },
+                  { key: "value", label: "Value" },
+                  {
+                    key: "timestamp",
+                    label: "Timestamp",
+                    value: (item) => (item.timestamp ? new Date(item.timestamp).getTime() : null),
+                    text: (item) => (item.timestamp ? new Date(item.timestamp).toLocaleString() : "-")
+                  }
+                ]}
+              />
             ) : (
               <p>No rows in odd_infos for this match URL yet.</p>
             )}
