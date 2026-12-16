@@ -425,7 +425,7 @@ export default function Settings() {
                     key: "timestamp",
                     label: "Timestamp",
                     value: (item) => (item.timestamp ? new Date(item.timestamp).getTime() : null),
-                    text: (item) => (item.timestamp ? new Date(item.timestamp).toLocaleString() : "-")
+                    text: (item) => (item.timestamp ? new Date(item.timestamp).toLocaleString("en-US") : "-")
                   }
                 ]}
               />

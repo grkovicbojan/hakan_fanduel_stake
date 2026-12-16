@@ -62,11 +62,14 @@ types (better line with similar or higher odds, same line with higher odds); cal
   api.weienwong.online with the key `TIPICO_COLLECTOR_KEY` (fanduel/.env; written into the zip by
   `npm run pack:extension`, the copy in git stays empty).
   - List page: the games come from its JSON-LD (`lines/tipico.js` `parseTipicoGameList`).
-  - Game page: the extension sends only the "Spieler" section. `parseTipicoPlayers` reads
-    "<Player> (<Team>) Über/Unter 25,5 Punkte" (+ = over, - = under), "… Double-Double im Spiel?" and
-    "… Triple-Double im Spiel?" (J = yes), and "… 25+ Punkte" as Over 24.5.
+  - Game page: the extension locates player markets. The server reads player points, double-doubles
+    and triple-doubles. It converts a 25+ points milestone to Over 24.5. The external labels required
+    for the German feed are kept in `backend/src/data/tipico-labels.json` and are not UI strings.
   - Tipico 1.4.0 reports games without a player section, empty player sections and pages with odds rows but
     no parsed prices separately. A page with no markets loaded counts as a load failure.
+  - Tipico 1.5.0 also checks rendered labels in other market groups for a player name followed by a team
+    in parentheses. Diagnostic messages report counts in English. The Tipico page shows the latest recorded
+    player price time separately from the latest page check when no prices are active.
 
 After updating the packages, download the new ZIPs from the admin Extension page. Replace the files in each
 existing unpacked extension folder, reload it at `chrome://extensions` and reload the open game tabs.

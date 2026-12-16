@@ -9,7 +9,7 @@ const REFRESH_MS = 15_000;
 
 const odds = (v) => (v == null ? "–" : Number(v).toFixed(4));
 const signed = (v, digits) => (v == null ? "–" : `${v > 0 ? "+" : ""}${Number(v).toFixed(digits)}`);
-const when = (v) => (v ? new Date(v).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "–");
+const when = (v) => (v ? new Date(v).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "–");
 const ago = (v) => {
   if (!v) return "never";
   const s = Math.round((Date.now() - new Date(v).getTime()) / 1000);
@@ -49,6 +49,13 @@ export default function Tipico() {
         <Stat name="FanDuel" s={fd} empty="no pages yet" />
         <Stat name={BOOK_NAME} s={tp} empty="no data yet" />
       </div>
+      {tp && tp.lines_now === 0 && (
+        <p className="muted">
+          No active Tipico player prices. {tp.last_price_at
+            ? "Last player price received " + when(tp.last_price_at) + " (local time)."
+            : "No player price has been recorded yet."} A page check can succeed without finding player prices.
+        </p>
+      )}
       <div className="segmented">
         <button type="button" className={view === "compare" ? "active" : ""} onClick={() => setView("compare")}>
           Comparisons
@@ -314,7 +321,7 @@ function HistoryModal({ item, onClose }) {
               key: "at",
               label: "Time",
               value: (r) => ms(r.at),
-              text: (r) => `${new Date(r.at).toLocaleString()}${r.n === 0 ? ` · ${r.is_opening ? "opening" : "first recorded"}` : ""}`
+              text: (r) => `${new Date(r.at).toLocaleString("en-US")}${r.n === 0 ? ` · ${r.is_opening ? "opening" : "first recorded"}` : ""}`
             },
             { key: "line", label: "Line" },
             { key: "change", label: "Change", text: (r) => signed(r.change, 1) },

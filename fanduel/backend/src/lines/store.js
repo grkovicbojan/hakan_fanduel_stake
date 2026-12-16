@@ -365,6 +365,7 @@ export async function bookStatus() {
     `SELECT g.book,
             COUNT(*) FILTER (WHERE g.last_seen_at > NOW() - INTERVAL '10 minutes')::int AS games_now,
             MAX(g.last_seen_at) AS last_page_at,
+            (SELECT MAX(p.last_seen_at) FROM line_odds p WHERE p.book = g.book) AS last_price_at,
             (SELECT COUNT(*)::int FROM line_odds o JOIN line_games g2 ON g2.book = o.book AND g2.game_id = o.game_id
                WHERE o.book = g.book AND ${active("o", "g2")}) AS lines_now
      FROM line_games g GROUP BY g.book`

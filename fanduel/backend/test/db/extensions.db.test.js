@@ -57,8 +57,10 @@ test("heartbeat needs the key and a valid id and kind", async () => {
 
 test("start and stop: sent once, done when the extension reports it", async () => {
   assert.deepEqual((await beat(SB, "sportsbook", { url: STAKE, summary: "refused", log: ["a"] })).body, { command: null });
-  assert.deepEqual((await beat(TIP, "tipico", { running: true })).body, { command: null });
+  const oldLog = "07:00:00  No player section on the game page. Sections: Original menu. Tabs: Original tab";
+  assert.deepEqual((await beat(TIP, "tipico", { running: true, log: [oldLog] })).body, { command: null });
   const list = await clients();
+  assert.deepEqual(list.clients.find((c) => c.clientId === TIP).log, ["07:00:00  No player section on the game page."]);
   assert.deepEqual(list.sportsbookUrls, [FANDUEL]);
   const sb = list.clients.find((c) => c.clientId === SB);
   assert.equal(sb.online, true);

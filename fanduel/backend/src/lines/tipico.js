@@ -3,15 +3,12 @@
 // NBA list page (https://sports.tipico.de/de/alle/basketball/usa/nba): the games are in the page's
 // JSON-LD (schema.org SportsEvent: homeTeam, awayTeam, startDate, url ".../de/event/734096310").
 //
-// Game page (https://sports.tipico.de/de/event/734096310), section "Spieler": each market is a label
-//   <span>Jayson Tatum (Boston Celtics) Über/Unter 25,5 Punkte</span>
-// followed by data-testid="odds-row" with buttons <div title="+">+</div><div>1,75</div> ("+" over, "-" under).
-//   "… Double-Double im Spiel?" / "… Triple-Double im Spiel?"  with "J" (yes) and "N" (no)
-//   "… 25+ Punkte" (if Tipico shows lines that way) = Over 24.5, "J" only
+// Match the source site's labels at the input boundary. All downstream markets use English names.
+import source from "../data/tipico-labels.json" with { type: "json" };
 import { decodeEntities, playerKey, teamsKey } from "./normalize.js";
 
 /** Game-page sections that hold the player bets (a pattern; the extension gets it from the server). */
-export const TIPICO_PLAYER_SECTIONS = "spieler";
+export const TIPICO_PLAYER_SECTIONS = [source.playerSection, "player"].join("|");
 /** Minutes between the extension's rounds (each round reloads the list and every game page once). */
 export const TIPICO_ROUND_MINUTES = 5;
 
@@ -74,7 +71,8 @@ const PLAYER = /^(.+?) \(([^()]+)\) (.+)$/;
 
 /** "1,75" → 1.75, "17" → 17 */
 const tipicoOdds = (text) => {
-  const n = Number(String(text).replace(/\./g, "").replace(",", "."));
+  const value = String(text);
+  const n = Number(value.includes(",") ? value.replace(/\./g, "").replace(",", ".") : value);
   return Number.isFinite(n) && n > 1 ? n : null;
 };
 
@@ -98,7 +96,9 @@ export function parseTipicoPlayers(html) {
     const buttons = text.slice(at, starts[n + 1] ?? at + 6000);
     const p = label.match(PLAYER);
     if (!p) continue;
-    const [, name, team, rest] = p;
+    const [, name, team, description] = p;
+    const rest = description.replace(source.overUnder, "Over/Under")
+      .replace(source.points, "Points").replace(source.inGame, "in game");
     const prices = Object.fromEntries([...buttons.matchAll(BUTTON)].map((b) => [b[1], tipicoOdds(b[2])]));
     const push = (section, market, side, line, odds) => {
       const key = playerKey(name);
@@ -108,16 +108,17 @@ export function parseTipicoPlayers(html) {
       rows.push({ section, source: "line", market, side, line, odds, playerKey: key, playerName: name.trim() });
     };
     let x;
-    if ((x = rest.match(/^Über\/Unter (\d+(?:,\d+)?) Punkte$/))) {
+    const yes = prices[source.yes] ?? prices.Y ?? prices.Yes;
+    if ((x = rest.match(/^Over\/Under (\d+(?:[,.]\d+)?) Points$/i))) {
       const line = Number(x[1].replace(",", "."));
       push("main", "points", "over", line, prices["+"]);
       push("main", "points", "under", line, prices["-"]);
-    } else if ((x = rest.match(/^(\d+)\+ Punkte\??$/))) {
-      push("main", "points", "over", Number(x[1]) - 0.5, prices.J);
-    } else if (/^Double-Double im Spiel\?$/.test(rest)) {
-      push("double_double", "double_double", "yes", 0, prices.J);
-    } else if (/^Triple-Double im Spiel\?$/.test(rest)) {
-      push("triple_double", "triple_double", "yes", 0, prices.J);
+    } else if ((x = rest.match(/^(\d+)\+ Points\??$/i))) {
+      push("main", "points", "over", Number(x[1]) - 0.5, yes);
+    } else if (/^Double-Double in (?:the )?game\?$/i.test(rest)) {
+      push("double_double", "double_double", "yes", 0, yes);
+    } else if (/^Triple-Double in (?:the )?game\?$/i.test(rest)) {
+      push("triple_double", "triple_double", "yes", 0, yes);
     }
   }
   return { sections: [...sections], rows, teams: [...teams] };

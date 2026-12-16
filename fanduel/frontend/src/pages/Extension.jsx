@@ -22,7 +22,7 @@ export default function Extension() {
       <h2 style={{ marginTop: 32 }}>Download</h2>
       <p className="muted">
         There are 2 extensions. The BetBurger tool needs none: the server reads BetBurger's API.
-        {pack && ` Built ${new Date(pack.builtAt).toLocaleString()}.`}
+        {pack && ` Built ${new Date(pack.builtAt).toLocaleString("en-US")}.`}
       </p>
       {error && <p>{error}</p>}
       {pack?.extensions?.map((ext) => <ExtensionCard key={ext.id} ext={ext} />)}

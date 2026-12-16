@@ -37,7 +37,7 @@ export default function Alert() {
             key: "timestamp",
             label: "Timestamp",
             value: (r) => new Date(r.timestamp).getTime(),
-            text: (r) => new Date(r.timestamp).toLocaleString()
+            text: (r) => new Date(r.timestamp).toLocaleString("en-US")
           },
           { key: "text", label: "Alert data", sort: false, render: (r) => <pre>{r.text}</pre> }
         ]}

@@ -2,6 +2,7 @@
 // to the server. A new round starts every few minutes (the server sets how many; 5 until it says).
 import { API_BASE, COLLECTOR_KEY, CONTROL_KEY, LIST_URL } from "./config.js";
 import { setupRemote } from "./remote.js";
+import { englishLogLine } from "./diagnostics.mjs";
 
 const ALARM = "tipico-round";
 const LOAD_TIMEOUT_MS = 30_000;
@@ -24,7 +25,7 @@ const roundMinutes = (state) => state.roundMinutes ?? DEFAULT_ROUND_MINUTES;
 
 async function log(message) {
   const state = await getState();
-  const line = `${new Date().toLocaleTimeString()}  ${message}`;
+  const line = `${new Date().toLocaleTimeString("en-US")}  ${message}`;
   await setState({ log: [line, ...(state.log ?? [])].slice(0, MAX_LOG) });
 }
 
@@ -67,7 +68,7 @@ setupRemote({
       running: Boolean(state.running),
       url: LIST_URL,
       summary: r ? `Last round ${new Date(r.endedAt).toISOString()}: ${roundSummary(r)}` : "No round yet",
-      log: (state.log ?? []).slice(0, 15)
+      log: (state.log ?? []).slice(0, 15).map(englishLogLine)
     };
   },
   apply: (command) => (command.action === "start" ? start(" by the admin") : stop(" by the admin"))
@@ -189,7 +190,7 @@ async function visit(tabId, url, kind, playerSections) {
   const [{ result }] = await chrome.scripting.executeScript({
     target: { tabId },
     func: readPage,
-    args: [kind, CONTENT_TIMEOUT_MS, playerSections ?? "spieler"]
+    args: [kind, CONTENT_TIMEOUT_MS, playerSections ?? "player"]
   });
   if (!result?.ok) throw new Error(result?.error ?? "could not read the page");
   return { html: result.html, note: result.note ?? null };
@@ -209,7 +210,7 @@ async function readPage(kind, timeoutMs, playerSections) {
     const html = ldJson();
     return html.includes("SportsEvent") ? { ok: true, html } : { ok: false, error: "no game list on the NBA page" };
   }
-  // Game page: wait for the markets, then take the player sections ("Spieler").
+  // Wait for the markets, then look for the player sections.
   while (Date.now() < until && !document.querySelector('[data-testid="odds-row"]')) await sleep(500);
   if (!document.querySelector('[data-testid="odds-row"]')) return { ok: false, error: "No markets loaded on the game page" };
   await sleep(1000);
@@ -253,16 +254,24 @@ async function readPage(kind, timeoutMs, playerSections) {
     while (Date.now() < readyBy && !players().some((g) => g.querySelector('[data-testid="odds-row"]'))) await sleep(500);
   }
 
-  // A section inside another player section is already part of it.
-  const found = players().filter((g, _, all) => !all.some((other) => other !== g && other.contains(g)));
+  // Other market groups sometimes use a different heading. Look for the
+  // player (team) format in their visible labels as well. The server still
+  // validates each market and price before storing it.
+  const candidates = groups().filter((group) => {
+    if (wanted.test(group.dataset.testid) || wanted.test(title(group))) return true;
+    if (!group.querySelector('[data-testid="odds-row"]')) return false;
+    return [...group.querySelectorAll("span")].some((span) =>
+      !span.childElementCount && /^[^()]{2,80} \([^()]{2,60}\) .{2,80}$/.test(span.textContent.trim())
+    );
+  });
+  const found = candidates.filter((g, _, all) => !all.some((other) => other !== g && other.contains(g)));
   if (!found.length) {
-    // Nothing to send: say what the page has instead, so the reason shows in the log.
-    const sections = groups().map(title).filter(Boolean).slice(0, 15);
-    const tabs = [...document.querySelectorAll('[role="tab"]')].map((t) => t.textContent.trim()).filter(Boolean).slice(0, 15);
+    const sections = groups().length;
+    const tabs = document.querySelectorAll('[role="tab"]').length;
     return {
       ok: true,
       html: "",
-      note: `No player section on the game page. Sections: ${sections.join(", ") || "none"}. Tabs: ${tabs.join(", ") || "none"}`
+      note: "No player markets detected in " + sections + " market groups. Found " + tabs + " tabs."
     };
   }
   const html = found

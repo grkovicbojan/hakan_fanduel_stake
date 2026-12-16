@@ -12,14 +12,14 @@ function formatTime(isoOrMs) {
   if (isoOrMs == null || isoOrMs === "") return "—";
   const t = typeof isoOrMs === "number" ? isoOrMs : Date.parse(isoOrMs);
   if (Number.isNaN(t)) return String(isoOrMs);
-  return new Date(t).toLocaleString();
+  return new Date(t).toLocaleString("en-US");
 }
 
 function formatShortTime(iso) {
   if (iso == null || iso === "") return "—";
   const t = Date.parse(iso);
   if (Number.isNaN(t)) return "—";
-  return new Date(t).toLocaleTimeString();
+  return new Date(t).toLocaleTimeString("en-US");
 }
 
 function formatTargetOpened(row) {
@@ -80,7 +80,7 @@ function renderTaskHistory(added, done) {
         const tDue = document.createElement("td");
         tDue.className = "mono";
         tDue.textContent = formatDueMs(row.scheduledFor);
-        tDue.title = row.scheduledFor != null ? new Date(row.scheduledFor).toLocaleString() : "";
+        tDue.title = row.scheduledFor != null ? new Date(row.scheduledFor).toLocaleString("en-US") : "";
         const tSeq = document.createElement("td");
         tSeq.className = "mono";
         tSeq.textContent = row.seq != null ? String(row.seq) : "—";
@@ -257,7 +257,7 @@ function showRemote({ remote } = {}) {
     ? "Admin control: connecting…"
     : remote.lastError
       ? `Admin control: 🔴 not connected (${remote.lastError})`
-      : `Admin control: 🟢 connected (last contact ${new Date(remote.lastContactAt).toLocaleTimeString()})`;
+      : `Admin control: 🟢 connected (last contact ${new Date(remote.lastContactAt).toLocaleTimeString("en-US")})`;
 }
 
 function refreshStatus() {

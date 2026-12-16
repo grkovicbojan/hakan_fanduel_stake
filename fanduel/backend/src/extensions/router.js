@@ -10,6 +10,7 @@ import express from "express";
 import { env } from "../config/env.js";
 import { query } from "../db/pool.js";
 import { listWebsites, ScrapeTypes } from "../db/websiteRepo.js";
+import { englishLogLine } from "../../../extension-tipico/diagnostics.mjs";
 
 const KINDS = ["sportsbook", "tipico"];
 const ONLINE_MS = 75_000; // two missed heartbeats (every 30 s) and a bit
@@ -57,7 +58,7 @@ function toClient(r, now) {
     running: r.running,
     url: r.url,
     summary: r.summary,
-    log: r.log,
+    log: r.kind === "tipico" ? r.log.map(englishLogLine) : r.log,
     firstSeenAt: r.first_seen_at,
     lastSeenAt: r.last_seen_at,
     online: now - new Date(r.last_seen_at).getTime() < ONLINE_MS,
@@ -76,7 +77,9 @@ export function createExtensionRouter() {
       if (typeof b.clientId !== "string" || !/^[0-9a-f-]{36}$/i.test(b.clientId) || !KINDS.includes(b.kind)) {
         return res.status(400).json({ message: "Send { clientId, kind, running, ... }." });
       }
-      const log = Array.isArray(b.log) ? b.log.slice(0, 20).map((l) => String(l).slice(0, 300)) : [];
+      const log = Array.isArray(b.log) ? b.log.slice(0, 20).map((line) =>
+        (b.kind === "tipico" ? englishLogLine(line) : String(line)).slice(0, 300)
+      ) : [];
       // The last X-Forwarded-For entry is the one our nginx added (earlier ones are whatever the client sent).
       const ip = (req.get("x-forwarded-for") ?? req.socket.remoteAddress ?? "").split(",").at(-1).trim().slice(0, 64);
       const { rows } = await query(

@@ -140,13 +140,19 @@ test("/lines/collect: key required, game list saved, a game's player prices save
     assert.deepEqual(list.games, [{ url: "https://sports.tipico.de/de/alle/basketball/usa/nba/event/734096310?t=match&eventPanelMode=2", name: "Boston Celtics @ Detroit Pistons", startTime: start }]);
 
     const html =
-      `<div data-testid="spieler-collapsed"><div><div><span>Al A (Boston Celtics) Über/Unter 22,5 Punkte</span><span></span></div>` +
+      `<div data-testid="player-collapsed"><div><div><span>Al A (Boston Celtics) Over/Under 22.5 Points</span><span></span></div>` +
       `<div><div data-testid="odds-row"><div>` +
-      `<button><div data-testid="market-column"><span><div title="+">+</div></span></div><div>1,85</div></button>` +
-      `<button><div data-testid="market-column"><span><div title="-">-</div></span></div><div>1,95</div></button>` +
+      `<button><div data-testid="market-column"><span><div title="+">+</div></span></div><div>1.85</div></button>` +
+      `<button><div data-testid="market-column"><span><div title="-">-</div></span></div><div>1.95</div></button>` +
       `</div></div></div></div></div>`;
     const game = await (await post({ kind: "game", url: "https://sports.tipico.de/de/event/734096310", html })).json();
     assert.deepEqual([game.rows, game.inserted], [2, 2]);
+    const latest = (await store.bookStatus()).find((b) => b.book === "tipico").last_price_at;
+    assert.ok(latest);
+    await post({ kind: "game", url: "https://sports.tipico.de/de/event/734096310", html: "" });
+    const status = (await store.bookStatus()).find((b) => b.book === "tipico");
+    assert.deepEqual(status.last_price_at, latest);
+    assert.ok(status.last_page_at > latest);
     const saved = await pool.query("SELECT teams_key, start_time FROM line_games WHERE book = 'tipico' AND game_id = '734096310'");
     assert.equal(saved.rows[0].teams_key, "bostonceltics-detroitpistons");
     assert.equal(saved.rows[0].start_time.toISOString(), start);

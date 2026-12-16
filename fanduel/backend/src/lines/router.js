@@ -58,7 +58,7 @@ export function createLinesRouter() {
   // The Tipico collector extension sends Tipico pages here (public on api.weienwong.online, with its key).
   //   { kind: "list", url, html }  the NBA list page → saves the games, answers which game pages to open
   //                                 and which page sections hold the player bets, and how often to come back
-  //   { kind: "game", url, html }  one game's "Spieler" section → saves its prices
+  //   { kind: "game", url, html }  one game's player markets → saves its prices
   router.post("/collect", async (req, res, next) => {
     try {
       if (!collectorKeyOk(req.get("x-collector-key"))) return res.status(401).json({ message: "Wrong or missing collector key." });

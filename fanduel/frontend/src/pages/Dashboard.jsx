@@ -46,7 +46,7 @@ function WebsiteDetail({ w, onClose }) {
           </div>
           <div className="website-url">{w.url}</div>
           <div className="website-meta">
-            Last scrape: {w.lastScrapedAt ? new Date(w.lastScrapedAt).toLocaleString() : "—"} ·
+            Last scrape: {w.lastScrapedAt ? new Date(w.lastScrapedAt).toLocaleString("en-US") : "—"} ·
             Scrape interval: {w.scrape_interval}s · Refresh window: {w.refresh_interval}s · Matches
             in DB: {w.match_total} ({w.match_pending} pending compare)
           </div>
@@ -167,7 +167,7 @@ export default function Dashboard() {
     const t = new Date(v).getTime();
     return Number.isFinite(t) ? t : null;
   };
-  const time = (v) => (ms(v) == null ? "–" : new Date(v).toLocaleString());
+  const time = (v) => (ms(v) == null ? "–" : new Date(v).toLocaleString("en-US"));
 
   const columns = [
     {
