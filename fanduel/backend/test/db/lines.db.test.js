@@ -80,12 +80,16 @@ test("/lines/compare: FanDuel against Tipico, start time from Stake, started gam
     book: "tipico", gameId: "t1", teamsKey: game.teamsKey, gameName: "Detroit Pistons - Boston Celtics", pageUrl: "https://t/1", at: at(4),
     sections: ["main", "double_double"],
     rows: [
-      row("main", "main", "points", "over", 22.5, 1.85, "Al A"), // better line, similar odds → shown
-      row("main", "main", "points", "under", 26.5, 1.6, "Al A"), // better line, 0.30 lower → optional in the UI
-      row("main", "main", "points", "over", 10.5, 1.85, "Bo B"), // same line, higher odds → shown
-      row("double_double", "combo", "double_double", "yes", 0, 2.5, "Al A") // higher → shown
+      row("main", "main", "points", "over", 22.5, 1.9, "Al A"), // equal price, different threshold
+      row("main", "main", "points", "under", 22.5, 1.6, "Al A"), // lower price, different threshold
+      row("main", "main", "points", "over", 10.5, 1.85, "Bo B"), // same line → excluded
+      row("double_double", "combo", "double_double", "yes", 0, 2.5, "Al A") // combo → excluded
     ]
   });
+  await store.saveGames("tipico", [{
+    gameId: "prior", teamsKey: game.teamsKey, gameName: game.gameName,
+    url: "https://t/prior", startTime: new Date(Date.now() - 86400000)
+  }], at(2));
   await pool.query("INSERT INTO match_website_infos VALUES ($1, 'https://stake.com/x', NOW() + INTERVAL '2 hours')", [game.teamsKey]);
 
   const app = express().use("/lines", createLinesRouter());
@@ -93,11 +97,12 @@ test("/lines/compare: FanDuel against Tipico, start time from Stake, started gam
   try {
     const base = `http://127.0.0.1:${server.address().port}/lines`;
     const body = await (await fetch(`${base}/compare?book=tipico`)).json();
-    const got = body.rows.map((r) => `${r.player} ${r.market} ${r.side} ${r.fdLine}→${r.otherLine} ${r.type}${r.fdCalculated ? " calc" : ""}`);
-    assert.deepEqual(got.slice(0, 1), ["Al A Player Points over 24.5→22.5 better_similar"]);
-    assert.ok(got.includes("Bo B Player Points over 10.5→10.5 same_higher"));
-    assert.ok(got.includes("Al A Double Double yes null→null combo_higher"));
-    assert.ok(got.includes("Al A Player Points under 24.5→26.5 better_lower"));
+    assert.deepEqual(body.rows.map(r => [r.player, r.side, r.fdLine, r.otherLine, r.fdOdds, r.otherOdds, r.lineDiff]), [
+      ["Al A", "over", 24.5, 22.5, 1.9, 1.9, -2],
+      ["Al A", "under", 24.5, 22.5, 1.9, 1.6, -2]
+    ]);
+    assert.ok(body.rows.every(r => r.market === "Player Points" && r.fdSource === "main" &&
+      r.otherSource === "main" && !r.fdCalculated));
     const a = body.rows[0];
     assert.equal(a.otherGameId, "t1");
     assert.equal(a.otherPlayerKey, "ala");
@@ -107,6 +112,10 @@ test("/lines/compare: FanDuel against Tipico, start time from Stake, started gam
     assert.equal(a.movement, 0);
     assert.equal(a.mainlineEntries, 3);
     assert.ok(a.startTime);
+    // No Stake fixture: the current Tipico game, not the past meeting, determines start time.
+    await pool.query("UPDATE line_games SET start_time = NOW() + INTERVAL '2 hours' WHERE game_id = 't1'");
+    await pool.query("UPDATE match_website_infos SET start_time = NOW() - INTERVAL '7 hours'");
+    assert.equal((await (await fetch(`${base}/compare?book=tipico`)).json()).rows.length, 2);
 
     const hist = await (await fetch(`${base}/history?gameId=1&playerKey=ala`)).json();
     assert.deepEqual(hist.rows.map((r) => r.line), [24.5, 25.5, 24.5]);
@@ -158,8 +167,8 @@ test("/lines/collect: key required, game list saved, a game's player prices save
     const saved = await pool.query("SELECT teams_key, start_time FROM line_games WHERE book = 'tipico' AND game_id = '734096310'");
     assert.equal(saved.rows[0].teams_key, "bostonceltics-detroitpistons");
     assert.equal(saved.rows[0].start_time.toISOString(), start);
-    const odds = await pool.query("SELECT side, line, odds FROM line_odds WHERE book = 'tipico' AND game_id = '734096310' ORDER BY side");
-    assert.deepEqual(odds.rows, [{ side: "over", line: 22.5, odds: 1.85 }, { side: "under", line: 22.5, odds: 1.95 }]);
+    const odds = await pool.query("SELECT side, line, odds, source FROM line_odds WHERE book = 'tipico' AND game_id = '734096310' ORDER BY side");
+    assert.deepEqual(odds.rows, [{ side: "over", line: 22.5, odds: 1.85, source: "main" }, { side: "under", line: 22.5, odds: 1.95, source: "main" }]);
     assert.equal((await post({ kind: "game", url: "https://sports.tipico.de/de/event/999", html: "" })).status, 409);
   } finally {
     server.close();
@@ -187,7 +196,7 @@ test("partial FanDuel pages preserve previous prices, expiry and main-line histo
   assert.equal((await pool.query("SELECT * FROM line_odds_history WHERE game_id='888'")).rowCount, 3);
 });
 
-test("/lines/compare: same-line and FanDuel main-line filters work separately and together", async () => {
+test("/lines/compare: only different main prices survive collisions, even with obsolete flags", async () => {
   const fixture = { teamsKey: "indianapacers-portlandtrailblazers", gameName: "Portland @ Indiana", at: new Date() };
   const points = (name, line, odds, source = "main") => row(source, source, "points", "over", line, odds, name);
   await store.ingestPage({
@@ -201,8 +210,8 @@ test("/lines/compare: same-line and FanDuel main-line filters work separately an
   await store.ingestPage({
     ...fixture, book: "tipico", gameId: "tp-portland", pageUrl: "https://x/tp-portland",
     startTime: new Date(Date.now() + 3600000), sections: ["main"], rows: [
-      points("Deni Avdija", 25.5, 1.85, "line"), points("Pascal Siakam", 22.5, 1.95, "line"),
-      points("Bo B", 15.5, 2, "line"), points("Bo B", 14.5, 1.8, "line")
+      points("Deni Avdija", 25.5, 1.85), points("Pascal Siakam", 22.5, 1.95),
+      points("Bo B", 14.5, 1.9), points("Bo B", 14.5, 4, "milestone"), points("Bo B", 12.5, 2, "alt")
     ]
   });
   const server = express().use("/lines", createLinesRouter()).listen(0, "127.0.0.1");
@@ -214,30 +223,28 @@ test("/lines/compare: same-line and FanDuel main-line filters work separately an
       return (await res.json()).rows.filter((r) => r.fdGameId === "fd-portland");
     };
     const all = await read("");
-    assert.equal(all.filter((r) => r.fdSource === "milestone").length, 2);
-    const unfiltered = await read("&allLines=1");
-    assert.equal(unfiltered.length, 8);
-    assert.ok(unfiltered.some((r) => r.type === "worse" && r.lineDiff < 0));
-    assert.ok(unfiltered.some((r) => r.type === "same_equal" && r.oddsDiff === 0));
-    assert.ok(unfiltered.some((r) => r.type === "same_lower" && r.oddsDiff < 0));
-    const exact = await read("&allLines=1&sameLineOnly=1");
-    assert.equal(exact.length, 4);
-    assert.ok(exact.every((r) => r.fdLine === r.otherLine));
-    const same = await read("&sameLineOnly=1");
-    assert.equal(same.length, 4);
-    assert.ok(same.every((r) => r.fdLine === r.otherLine));
-    assert.ok(same.some((r) => r.fdSource === "alt" && r.type === "same_equal"));
-    const main = await read("&mainLineOnly=1");
-    assert.equal(main.length, 2);
-    assert.ok(main.every((r) => r.fdSource === "main" && !r.fdCalculated));
-    assert.ok(main.some((r) => r.fdLine !== r.otherLine));
-    const both = await read("&sameLineOnly=1&mainLineOnly=1");
-    assert.deepEqual(both.map((r) => [r.player, r.fdLine, r.otherLine, r.fdOdds, r.type]).sort(), [
-      ["Bo B", 15.5, 15.5, 1.9, "same_higher"],
-      ["Deni Avdija", 25.5, 25.5, 1.8772, "same_lower"],
-      ["Pascal Siakam", 22.5, 22.5, 2.02, "same_lower"]
+    assert.deepEqual(all.map(r => [r.player, r.fdLine, r.otherLine, r.fdOdds, r.otherOdds]), [
+      ["Bo B", 15.5, 14.5, 1.9, 1.9]
     ]);
+    const legacy = await read("&allLines=1&sameLineOnly=1&mainLineOnly=1");
+    assert.deepEqual(legacy, all);
+
+    // A second game with the same teams must not be silently paired to the first.
+    await store.ingestPage({
+      ...fixture, book: "fanduel", gameId: "fd-rematch", pageUrl: "https://x/fd-rematch",
+      sections: ["main"], rows: [points("Bo B", 20.5, 2)]
+    });
+    assert.deepEqual(await read(""), []);
   } finally {
     server.close();
   }
+});
+
+test("a closed optional market does not suppress valid main lines; a partial main stays rejected", async () => {
+  const url = "https://sportsbook.fanduel.com/basketball/nba/home-@-away-777";
+  const main = '<li><div aria-label="Player Points" role="button" aria-expanded="true"></div>' +
+    '<div aria-label="Al A, Over 19.5, -110 Odds" role="button" aria-selected="false"></div></li>';
+  const alt = '<li><div aria-label="Al A - Alt Points" role="button" aria-expanded="false"></div></li>';
+  assert.equal((await ingestFanduelScrape(url, main + alt)).inserted, 1);
+  assert.equal(ingestFanduelScrape(url, main.replace('expanded="true"', 'expanded="false"') + alt), null);
 });

@@ -32,13 +32,8 @@ export const api = {
   forgetExtClient: (clientId) => fetch(url(`/ext/clients/${encodeURIComponent(clientId)}`), { method: "DELETE" }).then(parseJson),
   // Line comparison (Tipico page)
   getLinesStatus: () => fetch(url("/lines/status")).then(parseJson),
-  getLinesCompare: (book = "tipico", { sameLineOnly, mainLineOnly } = {}) => {
-    // The UI filters by absolute difference, so it needs both price directions.
-    const params = new URLSearchParams({ book, allLines: "1" });
-    if (sameLineOnly) params.set("sameLineOnly", "1");
-    if (mainLineOnly) params.set("mainLineOnly", "1");
-    return fetch(`${url("/lines/compare")}?${params}`).then(parseJson);
-  },
+  getLinesCompare: (book = "tipico") =>
+    fetch(`${url("/lines/compare")}?book=${encodeURIComponent(book)}`, { cache: "no-store" }).then(parseJson),
   getLinesMainlines: () => fetch(url("/lines/mainlines")).then(parseJson),
   getLinesHistory: (gameId, playerKey) =>
     fetch(`${url("/lines/history")}?gameId=${encodeURIComponent(gameId)}&playerKey=${encodeURIComponent(playerKey)}`).then(parseJson),

@@ -2,123 +2,62 @@ import labels from "../src/data/tipico-labels.json" with { type: "json" };
 // Pure-function tests for the line comparison. No database.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { calculatedOpposite, classify, compareOffers, fanduelOffers, lineDifference } from "../src/lines/compare.js";
+import { compareMainLines } from "../src/lines/compare.js";
+import { parseTipicoGameList, parseTipicoPlayers, tipicoGameId } from "../src/lines/tipico.js";
 import { parseFanduelProps } from "../src/lines/fanduelProps.js";
 import { americanToDecimal, fanduelNbaGame, matchPlayerKeys, playerKey, teamsKey } from "../src/lines/normalize.js";
 
-const pts = (side, line, odds) => ({ market: "points", side, line, odds });
-
-test("calculated opposite odds: the client's example, no rounding", () => {
-  const under = calculatedOpposite(2.0);
-  const fair = 2.0 * 1.07;
-  assert.equal(under, fair / (fair - 1));
-  assert.equal(under.toFixed(4), "1.8772");
+const point = (line, odds, side = "over", source = "main") => ({
+  player_key: "ala", player_name: "Al A", market: "points", side, line, odds, source
 });
 
-test("requirements section 11, every row", () => {
-  const fd = pts("over", 24.5, 1.9);
-  assert.equal(classify(fd, pts("over", 24.5, 2.05)), "same_higher"); // same line, higher odds
-  assert.equal(classify(fd, pts("over", 24.5, 1.9)), null); // same line, identical odds
-  assert.equal(classify(fd, pts("over", 24.5, 1.85)), null); // same line, lower odds
-  assert.equal(classify(fd, pts("over", 22.5, 1.9)), "better_similar"); // better line, identical odds
-  assert.equal(classify(fd, pts("over", 22.5, 1.8)), "better_similar"); // better line, exactly 0.10 lower
-  assert.equal(classify(fd, pts("over", 22.5, 1.85)), "better_similar"); // better line, up to 0.10 lower
-  assert.equal(classify(fd, pts("over", 22.5, 5.0)), "better_higher"); // better line, higher odds, no limit
-  assert.equal(classify(fd, pts("over", 22.5, 1.79)), "better_lower");
-  assert.equal(classify(fd, pts("over", 26.5, 3.0)), null); // worse line
+for (const side of ["over", "under"]) {
+  test(`different main lines: all directions and sizes, including identical prices (${side})`, () => {
+    for (const line of [20.5, 18.5, 21.5, 17.5, 22.5, 14.5]) {
+      for (const odds of [1.2, 1.8, 1.89, 1.9, 1.91, 2, 4.5]) {
+        const fd = point(19.5, 1.9, side);
+        const other = point(line, odds, side);
+        assert.deepEqual(compareMainLines([fd], [other]), [
+          { fd, other, lineDiff: line - 19.5, oddsDiff: odds - 1.9 }
+        ]);
+      }
+    }
+  });
+}
+
+test("equal thresholds never qualify, even when the prices differ", () => {
+  for (const price of [1.4, 1.9, 5]) {
+    assert.deepEqual(compareMainLines([point(19.5, 1.9)], [point(19.5, price)]), []);
+  }
 });
 
-test("under: a higher line is better", () => {
-  const fd = pts("under", 24.5, 1.9);
-  assert.equal(classify(fd, pts("under", 26.5, 1.85)), "better_similar");
-  assert.equal(classify(fd, pts("under", 26.5, 1.8)), "better_similar");
-  assert.equal(classify(fd, pts("under", 26.5, 1.79)), "better_lower");
-  assert.equal(classify(fd, pts("under", 26.5, 2.0)), "better_higher");
-  assert.equal(classify(fd, pts("under", 22.5, 2.5)), null);
-  assert.equal(lineDifference(fd, pts("under", 26.5, 2)), 2);
-  assert.equal(lineDifference(pts("over", 24.5, 1.85), pts("over", 22.5, 2)), 2);
+test("no alternate, milestone, mixed legacy, ambiguous, calculated or combo prices from either book", () => {
+  const valid = point(19.5, 1.9);
+  const excluded = [
+    ...["alt", "milestone", "line", "ambiguous"].map(source => point(21.5, 3, "over", source)),
+    { ...point(21.5, 2), calculated: true },
+    { ...point(21.5, 2), market: "double_double" }, { ...point(21.5, 2), market: "triple_double" }
+  ];
+  for (const row of excluded) {
+    assert.deepEqual(compareMainLines([valid], [row]), []);
+    assert.deepEqual(compareMainLines([row], [valid]), []);
+  }
 });
 
-test("odds from American odds do not flip the 0.10 rule", () => {
-  // FanDuel -110 = 1.909090…; 1.81 is similar, 1.80 is more than 0.10 lower.
-  const fd = pts("over", 24.5, americanToDecimal("-110"));
-  assert.equal(classify(fd, pts("over", 23.5, 1.81)), "better_similar");
-  assert.equal(classify(fd, pts("over", 23.5, 1.8)), "better_lower");
+test("main lines compare only the same player and side, without calculating missing odds", () => {
+  const fd = point(19.5, 1.9);
+  assert.deepEqual(compareMainLines([fd], [point(20.5, 2, "under")]), []);
+  assert.deepEqual(compareMainLines([fd], [{ ...point(20.5, 2), player_key: "other", player_name: "Other Name" }]), []);
+  const cam = { ...fd, player_key: "camjohnson", player_name: "Cam Johnson" };
+  const cameron = { ...point(21.5, 1.9), player_key: "cameronjohnson", player_name: "Cameron Johnson" };
+  assert.equal(compareMainLines([cam], [cameron]).length, 1);
+  assert.equal(compareMainLines([cam], [cameron, { ...cam, line: 20.5 }]).length, 1);
 });
 
-test("double double / triple double: higher odds only, same market", () => {
-  const fd = { market: "double_double", side: "yes", line: 0, odds: 2.24 };
-  assert.equal(classify(fd, { ...fd, odds: 2.3 }), "combo_higher");
-  assert.equal(classify(fd, { ...fd, odds: 2.24 }), null);
-  assert.equal(classify(fd, { ...fd, market: "triple_double", odds: 9 }), null);
-});
-
-test("FanDuel offers: best price per line, missing side calculated and marked", () => {
-  const p = { playerKey: "jaysontatum", playerName: "Jayson Tatum" };
-  const offers = fanduelOffers([
-    { ...p, ...pts("over", 25.5, 1.8475), source: "main" },
-    { ...p, ...pts("under", 25.5, 1.8929), source: "main" },
-    { ...p, ...pts("over", 25.5, 1.86), source: "alt" },
-    { ...p, ...pts("over", 26.5, 2.04), source: "alt" }
-  ]);
-  const find = (side, line) => offers.filter((o) => o.side === side && o.line === line);
-  assert.equal(find("over", 25.5).length, 1);
-  assert.equal(find("over", 25.5)[0].odds, 1.86);
-  assert.equal(find("under", 25.5)[0].calculated, false);
-  assert.equal(find("under", 26.5)[0].calculated, true);
-  assert.equal(find("under", 26.5)[0].odds, calculatedOpposite(2.04));
-});
-
-test("compareOffers: sort better lines with lower prices after the original results", () => {
-  const p = { playerKey: "x", playerName: "X" };
-  const fd = fanduelOffers([
-    { ...p, ...pts("over", 24.5, 1.9), source: "main" },
-    { ...p, ...pts("under", 24.5, 1.9), source: "main" }
-  ]);
-  const res = compareOffers(fd, [
-    { ...p, ...pts("over", 24.5, 1.95) },
-    { ...p, ...pts("over", 22.5, 1.85) },
-    { ...p, ...pts("under", 26.5, 1.7) }
-  ]);
-  assert.deepEqual(res.map((r) => [r.type, r.other.line]), [
-    ["better_similar", 22.5], ["same_higher", 24.5], ["better_lower", 26.5]
-  ]);
-});
-
-test("same line only matches points on the same side, including lower and equal Tipico prices", () => {
-  const options = { sameLineOnly: true };
-  const fd = pts("under", 22.5, 2.02);
-  assert.equal(classify(fd, pts("under", 22.5, 1.95), options), "same_lower");
-  assert.equal(classify(fd, pts("under", 22.5, 2.02), options), "same_equal");
-  assert.equal(classify(fd, pts("under", 22.5, 2.05), options), "same_higher");
-  assert.equal(classify(fd, pts("under", 23.5, 2.05), options), null);
-  assert.equal(classify(fd, pts("over", 22.5, 2.05), options), null);
-  const dd = { market: "double_double", side: "yes", line: 0, odds: 2 };
-  assert.equal(classify(dd, { ...dd, odds: 3 }, options), null);
-});
-
-test("all lines retains both price directions without mixing markets, sides or exact-line filters", () => {
-  const fd = pts("over", 24.5, 1.9);
-  const all = { allLines: true };
-  assert.equal(classify(fd, pts("over", 24.5, 1.9), all), "same_equal");
-  assert.equal(classify(fd, pts("over", 24.5, 1.6), all), "same_lower");
-  assert.equal(classify(fd, pts("over", 25.5, 2.1), all), "worse");
-  assert.equal(classify(fd, pts("under", 24.5, 2.1), all), null);
-  assert.equal(classify(fd, pts("over", 25.5, 2.1), { ...all, sameLineOnly: true }), null);
-  const dd = { market: "double_double", side: "yes", line: 0, odds: 2 };
-  assert.equal(classify(dd, dd, all), "combo_equal");
-  assert.equal(classify(dd, { ...dd, odds: 1.7 }, all), "combo_lower");
-  assert.equal(classify(dd, { ...dd, market: "triple_double" }, all), null);
-});
-
-test("main line only chooses the posted main price before merging duplicates and calculating sides", () => {
-  const offers = fanduelOffers([
-    { ...pts("over", 25.5, 2.1), source: "alt" },
-    { ...pts("over", 25.5, 1.88), source: "main" },
-    { ...pts("over", 44.5, 31), source: "milestone" },
-    { ...pts("under", 25.5, 1.95), source: "alt" }
-  ], { mainLineOnly: true });
-  assert.deepEqual(offers, [{ ...pts("over", 25.5, 1.88), source: "main", calculated: false }]);
+test("conflicting main thresholds never produce a cross product", () => {
+  const ambiguous = [point(20.5, 2), point(22.5, 1.8)];
+  assert.deepEqual(compareMainLines(ambiguous, [point(19.5, 1.8)]), []);
+  assert.deepEqual(compareMainLines([point(19.5, 1.8)], ambiguous), []);
 });
 
 test("FanDuel page: main, alt, double double, triple double", () => {
@@ -151,7 +90,7 @@ test("FanDuel page: main, alt, double double, triple double", () => {
   assert.equal(rows[3].odds, 2.24);
 });
 
-test("whole-game points milestones accept both label formats and share comparison lines with explicit alts", () => {
+test("whole-game milestones and explicit alts remain separate from main points", () => {
   const market = (title, ...labels) =>
     '<li data-market="points"><div aria-label="' + title + '" role="button" aria-expanded="true"></div>' +
     labels.map((label) => '<div aria-label="' + label + '" role="button" aria-selected="false"></div>').join("") + "</li>";
@@ -164,10 +103,7 @@ test("whole-game points milestones accept both label formats and share compariso
   assert.deepEqual(rows.map((r) => [r.playerKey, r.source, r.line, r.side]), [
     ["ala", "milestone", 24.5, "over"], ["bob", "milestone", 24.5, "over"], ["ala", "alt", 24.5, "over"]
   ]);
-  const offers = fanduelOffers(rows).filter((r) => r.playerKey === "ala");
-  assert.equal(offers.length, 2);
-  assert.equal(offers.find((r) => r.side === "over").odds, 2.2);
-  assert.equal(offers.find((r) => r.side === "under").calculated, true);
+  assert.ok(rows.every(r => r.source !== "main"));
 });
 
 test("only unfinished player markets invalidate the FanDuel snapshot", () => {
@@ -196,8 +132,7 @@ test("names: players, teams and FanDuel game URLs", () => {
   assert.equal(fanduelNbaGame("https://sportsbook.fanduel.com/navigation/nba"), null);
 });
 
-test("Tipico game list (JSON-LD) and player section (German labels, + / - / J buttons)", async () => {
-  const { parseTipicoGameList, parseTipicoPlayers, tipicoGameId } = await import("../src/lines/tipico.js");
+test("Tipico game list (JSON-LD) and player section (German labels, + / - / J buttons)", () => {
   const ld = JSON.stringify([
     { "@type": "SportsEvent", homeTeam: "Detroit Pistons", awayTeam: "Boston Celtics", startDate: "2026-12-06T00:30:00.000Z", url: "https://sports.tipico.de/de/event/734096310?utm_source=x" },
     { "@type": "SportsEvent", homeTeam: "LA Clippers", awayTeam: "Utah Jazz", startDate: "2026-12-07T03:00:00.000Z", url: "https://sports.tipico.de/de/event/1" },
@@ -225,7 +160,8 @@ test("Tipico game list (JSON-LD) and player section (German labels, + / - / J bu
     market(`${labels.overUnder} 205,5 ${labels.points}`, btn("+", "1,85") + btn("-", "1,85")) +
     `</div>`;
   const { sections, rows, teams } = parseTipicoPlayers(html);
-  assert.deepEqual(sections.sort(), ["double_double", "main", "triple_double"]);
+  assert.deepEqual(sections.sort(), ["double_double", "main", "milestone", "triple_double"]);
+  assert.deepEqual(rows.map(r => r.source), ["main", "main", "main", "milestone", "line", "line"]);
   assert.deepEqual(teams.sort(), ["Boston Celtics", "Denver Nuggets", "Detroit Pistons"]);
   assert.deepEqual(rows.map((r) => [r.playerKey, r.market, r.side, r.line, r.odds]), [
     ["jaysontatum", "points", "over", 25.5, 1.75],
@@ -252,4 +188,20 @@ test("player names written differently by the two books", () => {
   const twins = map({ jaylinwilliams: "Jaylin Williams", jaylenwilliams: "Jaylen Williams" });
   assert.equal(matchPlayerKeys(twins, map({ jaywilliams: "Jay Williams" })).size, 0);
   assert.equal(matchPlayerKeys(map({ jalenwilliams: "Jalen Williams" }), map({ jal: "Jal Williams" })).get("jal"), "jalenwilliams");
+});
+
+test("Tipico separates main O/U, alternate headings, same-threshold milestones and ambiguous offers", () => {
+  const market = (title, sign = "+") =>
+    `<span>Al A (Home) ${title}</span><div data-testid="odds-row"><button><div title="${sign}">${sign}</div><div>1,90</div></button></div>`;
+  const group = (name, title, content) =>
+    `<div data-testid="${name}-expanded"><div data-testid="market-grouping-category-header"><div>${title}</div></div>${content}</div>`;
+  const regular = market("Over/Under 19.5 Points");
+  const page = group("player", "Players", regular + market("20+ Points", "Yes")) +
+    group("alt-player", "Players", market("Over/Under 21.5 Points")) +
+    group("more", "Alternate player lines", market("Over/Under 16.5 Points"));
+  assert.deepEqual(parseTipicoPlayers(page).rows.map(r => [r.source, r.line]), [
+    ["main", 19.5], ["milestone", 19.5], ["alt", 21.5], ["alt", 16.5]
+  ]);
+  const duplicates = parseTipicoPlayers(regular + market("Over/Under 22.5 Points"));
+  assert.deepEqual(duplicates.rows.map(r => r.source), ["ambiguous", "ambiguous"]);
 });

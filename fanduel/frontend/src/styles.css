@@ -648,22 +648,6 @@ button.website-pill[data-ok="false"] .status-dot,
   color: #344054;
 }
 
-.badge--better_higher,
-.badge--better_similar {
-  background: var(--ok-bg);
-  color: var(--ok-text);
-}
-
-.badge--same_higher {
-  background: var(--accent-soft);
-  color: #1d4ed8;
-}
-
-.badge--combo_higher {
-  background: var(--violet-bg);
-  color: var(--violet-text);
-}
-
 .badge--on {
   background: var(--ok-bg);
   color: var(--ok-text);
@@ -679,9 +663,9 @@ button.website-pill[data-ok="false"] .status-dot,
   color: var(--warn-text);
 }
 
-.badge--calc {
-  background: var(--warn-bg);
-  color: var(--warn-text);
+.line-gap {
+  color: var(--accent);
+  font-weight: 600;
 }
 
 .num {
@@ -778,27 +762,6 @@ pre.source {
   gap: 6px;
   color: var(--muted);
   font-size: 13px;
-}
-.line-options {
-  display: flex;
-  flex: 1 0 100%;
-  flex-wrap: wrap;
-  gap: 4px 20px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--line);
-}
-.line-options label {
-  min-height: 34px;
-  color: var(--text);
-  cursor: pointer;
-}
-.line-options label:has(:checked) {
-  color: var(--accent);
-  font-weight: 600;
-}
-.line-options label:has(:disabled) {
-  color: var(--muted);
-  cursor: default;
 }
 .dt-bar input.dt-search {
   width: 260px;

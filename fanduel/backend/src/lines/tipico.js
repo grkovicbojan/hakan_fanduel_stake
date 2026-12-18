@@ -68,6 +68,7 @@ const ODDS_ROW = 'data-testid="odds-row"';
 const LABEL = /<span[^>]*>([^<]{3,160})<\/span>/g;
 const BUTTON = /title="([^"]+)"[^>]*>[^<]*<\/div>(?:\s*<\/[a-z]+>)*\s*<div[^>]*>([\d.,]+)<\/div>/g;
 const PLAYER = /^(.+?) \(([^()]+)\) (.+)$/;
+const ALTERNATE = new RegExp(`\\balt\\b|alternate|${source.alternateSection}`, "i");
 
 /** "1,75" → 1.75, "17" → 17 */
 const tipicoOdds = (text) => {
@@ -79,18 +80,28 @@ const tipicoOdds = (text) => {
 /**
  * Player markets on a game page: points over/under (every line shown), Double-Double, Triple-Double.
  * @returns {{ sections: string[], rows: Array<{ section, source, market, side, line, odds, playerKey, playerName }>, teams: string[] }}
- * Points lines use section "main", so a page with player points counts as complete (see store.js).
+ * Keep the source distinct from the page section: a 25+ milestone must never replace Over 24.5.
  */
 export function parseTipicoPlayers(html) {
   const rows = [];
   const sections = new Set();
   const teams = new Set();
+  const thresholds = new Map();
+  let alternateGroup = false;
   const text = String(html || "");
   // Each odds row belongs to the last label before it; its buttons run until the next odds row.
   const starts = [];
   for (let i = text.indexOf(ODDS_ROW); i >= 0; i = text.indexOf(ODDS_ROW, i + 1)) starts.push(i);
   for (const [n, at] of starts.entries()) {
-    const labels = [...text.slice(Math.max(0, at - 3000), at).matchAll(LABEL)];
+    const before = text.slice(n ? starts[n - 1] : 0, at);
+    const group = [...before.matchAll(/data-testid="([^"]+)-(?:collapsed|expanded)"/g)].at(-1);
+    if (group) alternateGroup = ALTERNATE.test(group[1]);
+    const header = before.lastIndexOf('data-testid="market-grouping-category-header"');
+    if (header >= 0) {
+      const title = before.slice(header).match(/^(?:[^>]*>\s*)+?([^<>]+)</)?.[1] ?? "";
+      alternateGroup = Boolean(group && ALTERNATE.test(group[1])) || ALTERNATE.test(decodeEntities(title));
+    }
+    const labels = [...before.slice(-3000).matchAll(LABEL)];
     if (!labels.length) continue;
     const label = decodeEntities(labels[labels.length - 1][1]).replace(/\s+/g, " ").trim();
     const buttons = text.slice(at, starts[n + 1] ?? at + 6000);
@@ -100,26 +111,36 @@ export function parseTipicoPlayers(html) {
     const rest = description.replace(source.overUnder, "Over/Under")
       .replace(source.points, "Points").replace(source.inGame, "in game");
     const prices = Object.fromEntries([...buttons.matchAll(BUTTON)].map((b) => [b[1], tipicoOdds(b[2])]));
-    const push = (section, market, side, line, odds) => {
-      const key = playerKey(name);
+    const key = playerKey(name);
+    const push = (section, market, side, line, odds, origin = "line") => {
       if (!odds || !key) return;
       sections.add(section);
       teams.add(team.trim());
-      rows.push({ section, source: "line", market, side, line, odds, playerKey: key, playerName: name.trim() });
+      rows.push({ section, source: origin, market, side, line, odds, playerKey: key, playerName: name.trim() });
     };
     let x;
     const yes = prices[source.yes] ?? prices.Y ?? prices.Yes;
     if ((x = rest.match(/^Over\/Under (\d+(?:[,.]\d+)?) Points$/i))) {
       const line = Number(x[1].replace(",", "."));
-      push("main", "points", "over", line, prices["+"]);
-      push("main", "points", "under", line, prices["-"]);
+      const origin = alternateGroup ? "alt" : "main";
+      if (!alternateGroup) {
+        if (!thresholds.has(key)) thresholds.set(key, new Set());
+        thresholds.get(key).add(line);
+      }
+      push(origin, "points", "over", line, prices["+"], origin);
+      push(origin, "points", "under", line, prices["-"], origin);
     } else if ((x = rest.match(/^(\d+)\+ Points\??$/i))) {
-      push("main", "points", "over", Number(x[1]) - 0.5, yes);
+      push("milestone", "points", "over", Number(x[1]) - 0.5, yes, "milestone");
     } else if (/^Double-Double in (?:the )?game\?$/i.test(rest)) {
       push("double_double", "double_double", "yes", 0, yes);
     } else if (/^Triple-Double in (?:the )?game\?$/i.test(rest)) {
       push("triple_double", "triple_double", "yes", 0, yes);
     }
+  }
+  // A plain Over/Under row is the regular full-game market. With multiple
+  // unmarked thresholds, keep the prices for audit but don't guess which is main.
+  for (const row of rows) {
+    if (row.source === "main" && thresholds.get(row.playerKey).size > 1) row.source = "ambiguous";
   }
   return { sections: [...sections], rows, teams: [...teams] };
 }

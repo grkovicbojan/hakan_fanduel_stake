@@ -36,30 +36,19 @@ Cleanup and fixes (2026-12-05):
 
 ## Tipico page: FanDuel vs Tipico by line (started 2026-12-05)
 
-Page: `/fanduel/tipico`. Code: `backend/src/lines/`. The comparison includes player points (main and alt lines),
-Double Double and Triple Double, calculated opposite odds (× 1.07) and FanDuel's main-line history.
-The page opens with **Same line only** and **Absolute odds difference ≥ 0.10** checked.
-The odds filter compares the unrounded difference (Tipico minus FanDuel) in either direction.
-It keeps −0.10 and +0.10, but hides −0.09, 0 and +0.09. Uncheck it to see every price matching
-the other filters, without fetching a new snapshot. Uncheck **Same line only** as well to include
-different lines (both better and worse) and Double/Triple Double.
+Page: `/fanduel/tipico`. The comparison endpoint (`GET /lines/compare?book=tipico`) shows
+different full-game Player Points main lines only, matching game, player and side. Both posted
+prices are included even if equal. Every nonzero line difference is eligible. Line diff is
+Tipico minus FanDuel for both Over and Under. The old comparison options no longer apply.
 
-The page requests `GET /lines/compare?book=tipico&allLines=1` so the API returns both price directions.
-Clients omitting `allLines` keep the previous comparison rules. The two Player Points filters are independent:
-- **Same line only** (`sameLineOnly=1`): match the same player, side and points threshold, even when Tipico's
-  odds are equal or lower. Select “Same line, higher odds” to narrow these results.
-- **FanDuel main line only** (`mainLineOnly=1`): use only posted FanDuel Player Points prices, before alternative
-  or milestone offers can replace them. No calculated opposite side. With both boxes checked, compare only the
-  actual main line with the matching Tipico line.
-
-- **FanDuel:** every NBA game page the extension sends to `/api/scrape` is also read by
-  `lines/fanduelProps.js` ("Player Points", "<Player> - Alt Points", "Player Double Double",
-  "Player Triple Double"). The old tables and the old comparison are not changed.
-  Full-game "25+ Points" offers are stored separately as `milestone` (Over 24.5). If the same price selection
-  is also offered as a main or alternative line, the comparison uses the best price. Quarter markets are excluded.
-  Sportsbook 1.2.0 rechecks the market list after opening it and clicks late "Show more" controls. If a supported
-  section is still closed or truncated, the backend skips the player snapshot. Earlier prices keep their original
-  timestamps and expire normally after 10 minutes.
+- **FanDuel:** only the “Player Points” market is compared. A closed or truncated main market
+  can't replace a complete snapshot. An incomplete optional market doesn't block a complete main.
+- **Tipico:** the regular player Over/Under points market is tagged as `main`. Explicit alternate
+  groups, milestones and combo markets are not main lines. If several unmarked thresholds exist for
+  one player, they are retained as ambiguous, not chosen by price. Legacy `line` records mix market
+  types and are excluded until the next page refresh supplies the new source tags.
+- **Matching:** old query flags cannot enable other markets, calculated prices or equal thresholds.
+  A missing side isn't synthesized. Conflicting active game IDs for the same teams are not mixed.
 - **Storage:** new tables only, created on start: `line_games`, `line_odds` (current prices),
   `line_odds_history` and `line_mainline_history` (append-only, never deleted).
 - **Opening line:** marked as the opening line only when the tool saw it appear on a game page it was already

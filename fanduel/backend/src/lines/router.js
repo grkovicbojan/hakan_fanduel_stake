@@ -2,9 +2,9 @@
 import crypto from "node:crypto";
 import express from "express";
 import { env } from "../config/env.js";
-import { compareOffers, fanduelOffers } from "./compare.js";
+import { compareMainLines } from "./compare.js";
 import { parseFanduelProps } from "./fanduelProps.js";
-import { fanduelNbaGame, matchPlayerKeys, teamsKey } from "./normalize.js";
+import { fanduelNbaGame, teamsKey } from "./normalize.js";
 import {
   activeLines,
   bookStatus,
@@ -14,6 +14,7 @@ import {
   mainlineSummary,
   recentMainlines,
   saveGames,
+  stakeStartTimes,
   startTimes
 } from "./store.js";
 import {
@@ -26,28 +27,21 @@ import {
 } from "./tipico.js";
 
 const REFERENCE = "fanduel";
-const MARKETS = { points: "Player Points", double_double: "Double Double", triple_double: "Triple Double" };
 const BOOKS = ["tipico"];
 
 /** Called by /api/scrape for every page the extension sends. Only FanDuel NBA game pages are read. */
 export function ingestFanduelScrape(url, html) {
   const game = fanduelNbaGame(url);
   if (!game) return null;
-  const { sections, rows, incomplete } = parseFanduelProps(html);
-  if (incomplete) return null;
+  let parsed = parseFanduelProps(html);
+  // A closed alt section must not suppress a complete main market.
+  if (parsed.incomplete) {
+    parsed = parseFanduelProps(html, { mainOnly: true });
+    if (parsed.incomplete || !parsed.rows.length) return null;
+  }
+  const { sections, rows } = parsed;
   return ingestPage({ book: REFERENCE, ...game, pageUrl: url, at: new Date(), sections, rows });
 }
-
-const toOffer = (r) => ({
-  playerKey: r.player_key,
-  playerName: r.player_name,
-  market: r.market,
-  side: r.side,
-  line: r.line,
-  odds: r.odds,
-  source: r.source,
-  row: r
-});
 
 const digest = (s) => crypto.createHash("sha256").update(String(s)).digest();
 const collectorKeyOk = (given) => Boolean(env.tipicoCollectorKey) && crypto.timingSafeEqual(digest(given ?? ""), digest(env.tipicoCollectorKey));
@@ -116,68 +110,60 @@ export function createLinesRouter() {
     try {
       const book = String(req.query.book || "tipico");
       if (!BOOKS.includes(book)) return res.status(400).json({ message: `Unknown book. Use one of: ${BOOKS.join(", ")}` });
-      const mainLineOnly = req.query.mainLineOnly === "1";
-      const sameLineOnly = req.query.sameLineOnly === "1";
-      const allLines = req.query.allLines === "1";
-
       const lines = await activeLines();
       const byGame = new Map();
-      for (const r of lines) {
-        if (r.book !== REFERENCE && r.book !== book) continue;
-        const g = byGame.get(r.teams_key) ?? { fd: [], other: [] };
-        (r.book === REFERENCE ? g.fd : g.other).push(r);
-        byGame.set(r.teams_key, g);
-      }
-      const games = [...byGame].filter(([, g]) => g.fd.length && g.other.length);
-      const starts = await startTimes(games.map(([k]) => k));
-      const fdGameIds = [...new Set(games.flatMap(([, g]) => g.fd.map((r) => r.game_id)))];
-      const mains = await mainlineSummary(REFERENCE, fdGameIds);
       const now = Date.now();
-
+      for (const row of lines) {
+        if (row.book !== REFERENCE && row.book !== book) continue;
+        if (row.market !== "points" || row.source !== "main") continue;
+        if (row.start_time && new Date(row.start_time).getTime() <= now) continue;
+        const game = byGame.get(row.teams_key) ?? { fd: [], other: [] };
+        (row.book === REFERENCE ? game.fd : game.other).push(row);
+        byGame.set(row.teams_key, game);
+      }
+      // Team names alone cannot distinguish two active fixtures involving the same teams.
+      const oneGame = (rows) => rows.length && rows.every((r) => r.game_id === rows[0].game_id);
+      const games = [...byGame].filter(([, g]) => oneGame(g.fd) && oneGame(g.other));
+      const starts = await stakeStartTimes(games.map(([key]) => key));
+      const mains = await mainlineSummary(REFERENCE, games.map(([, g]) => g.fd[0].game_id));
       const out = [];
-      for (const [teamsKey, g] of games) {
-        const start = starts.get(teamsKey) ?? null;
-        if (start && new Date(start).getTime() <= now) continue; // pre-game only
-        // The same player can be written differently ("Cam Johnson" / "Cameron Johnson"): use FanDuel's key.
-        const names = (rows) => new Map(rows.map((r) => [r.player_key, r.player_name]));
-        const sameAs = matchPlayerKeys(names(g.fd), names(g.other));
-        const other = g.other.map((r) => ({ ...toOffer(r), playerKey: sameAs.get(r.player_key) ?? r.player_key }));
-        const fdOffers = fanduelOffers(g.fd.map(toOffer), { mainLineOnly });
-        for (const c of compareOffers(fdOffers, other, { sameLineOnly, allLines })) {
-          const fdRow = c.fd.row;
-          const otherRow = c.other.row;
-          const m = mains.get(`${fdRow.game_id}|${fdRow.player_key}`);
+      for (const [key, game] of games) {
+        const start = starts.get(key) ?? game.other[0].start_time ?? null;
+        if (start && new Date(start).getTime() <= now) continue;
+        for (const { fd, other, lineDiff, oddsDiff } of compareMainLines(game.fd, game.other)) {
+          const m = mains.get(`${fd.game_id}|${fd.player_key}`);
           out.push({
-            game: fdRow.game_name,
+            game: fd.game_name,
             startTime: start,
-            player: c.fd.playerName,
-            market: MARKETS[c.fd.market] ?? c.fd.market,
-            side: c.fd.side,
-            fdLine: c.fd.market === "points" ? c.fd.line : null,
-            fdOdds: c.fd.odds,
-            fdCalculated: c.fd.calculated,
-            fdSource: c.fd.source,
+            player: fd.player_name,
+            market: "Player Points",
+            side: fd.side,
+            fdLine: fd.line,
+            fdOdds: fd.odds,
+            fdCalculated: false,
+            fdSource: fd.source,
             book,
-            otherGameId: otherRow.game_id,
-            otherPlayerKey: otherRow.player_key,
-            otherLine: c.other.market === "points" ? c.other.line : null,
-            otherOdds: c.other.odds,
-            lineDiff: c.lineDiff,
-            oddsDiff: c.oddsDiff,
-            type: c.type,
-            typeLabel: c.typeLabel,
-            updatedAt: maxDate(fdRow.changed_at, otherRow.changed_at),
-            checkedAt: minDate(fdRow.last_seen_at, otherRow.last_seen_at),
-            fdGameId: fdRow.game_id,
-            playerKey: fdRow.player_key,
+            otherGameId: other.game_id,
+            otherPlayerKey: other.player_key,
+            otherSource: other.source,
+            otherLine: other.line,
+            otherOdds: other.odds,
+            lineDiff,
+            oddsDiff,
+            updatedAt: maxDate(fd.changed_at, other.changed_at),
+            checkedAt: minDate(fd.last_seen_at, other.last_seen_at),
+            fdGameId: fd.game_id,
+            playerKey: fd.player_key,
             openingLine: m?.first_line ?? null,
             openingCaptured: m?.opening_captured ?? false,
-            currentMainline: m?.current_line ?? null,
-            movement: m ? m.current_line - m.first_line : null,
+            currentMainline: fd.line,
+            movement: m ? fd.line - m.first_line : null,
             mainlineEntries: m?.entries ?? 0
           });
         }
       }
+      out.sort((a, b) => Math.abs(b.lineDiff) - Math.abs(a.lineDiff) ||
+        a.game.localeCompare(b.game) || a.player.localeCompare(b.player) || a.side.localeCompare(b.side));
       res.json({ book, rows: out, generatedAt: new Date().toISOString() });
     } catch (error) {
       next(error);

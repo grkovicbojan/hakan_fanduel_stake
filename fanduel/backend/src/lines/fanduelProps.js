@@ -7,7 +7,7 @@
 //   "Player Triple Double"       yes only:              "Nikola Jokic, +150"
 //
 //   "25+ Points"                whole-game milestone, equivalent to Over 24.5
-// Keep milestones separate from explicit alt prices in storage. fanduelOffers picks the best per side.
+// Keep all sources separate in storage. Only the Player Points main market is compared.
 import { americanToDecimal, decodeEntities, playerKey } from "./normalize.js";
 
 const HEADER = /aria-label="([^"]+)" role="button" aria-expanded="(true|false)"/;
@@ -25,13 +25,14 @@ const COMBOS = { "Player Double Double": "double_double", "Player Triple Double"
  *   line: number, odds: number, playerKey: string, playerName: string }> }}
  * A section is listed only when it had at least one price, so a market that did not load is not taken as removed.
  */
-export function parseFanduelProps(html) {
+export function parseFanduelProps(html, { mainOnly = false } = {}) {
   const rows = [];
   const sections = new Set();
   for (const [, chunk] of String(html || "").matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)) {
     const head = chunk.match(HEADER);
     if (!head) continue;
     const title = decodeEntities(head[1]).trim();
+    if (mainOnly && title !== "Player Points") continue;
     const alt = title.match(/^(.+) - Alt Points$/);
     const milestone = title.match(MILESTONE);
     const combo = Object.hasOwn(COMBOS, title) && COMBOS[title];

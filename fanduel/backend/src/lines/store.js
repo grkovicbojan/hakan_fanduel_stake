@@ -294,7 +294,7 @@ export async function activeLines() {
  * Start times by teams key. FanDuel's page has no reliable start time; Stake's API (already polled by this
  * server) has the exact one, and a comparison book may send its own.
  */
-export async function startTimes(teamsKeys) {
+export async function stakeStartTimes(teamsKeys) {
   if (!teamsKeys.length) return new Map();
   const { rows } = await pool.query(
     `SELECT DISTINCT ON (name) name, start_time FROM match_website_infos
@@ -302,7 +302,13 @@ export async function startTimes(teamsKeys) {
      ORDER BY name, start_time`,
     [teamsKeys]
   );
-  const out = new Map(rows.map((r) => [r.name, r.start_time]));
+  return new Map(rows.map((r) => [r.name, r.start_time]));
+}
+
+// The history screen also includes past games. Comparisons use the active Tipico fixture instead.
+export async function startTimes(teamsKeys) {
+  const out = await stakeStartTimes(teamsKeys);
+  if (!teamsKeys.length) return out;
   const own = await pool.query(
     "SELECT teams_key, MIN(start_time) AS start_time FROM line_games WHERE teams_key = ANY($1::text[]) AND start_time IS NOT NULL GROUP BY 1",
     [teamsKeys]
@@ -365,9 +371,9 @@ export async function bookStatus() {
     `SELECT g.book,
             COUNT(*) FILTER (WHERE g.last_seen_at > NOW() - INTERVAL '10 minutes')::int AS games_now,
             MAX(g.last_seen_at) AS last_page_at,
-            (SELECT MAX(p.last_seen_at) FROM line_odds p WHERE p.book = g.book) AS last_price_at,
+            (SELECT MAX(p.last_seen_at) FROM line_odds p WHERE p.book = g.book AND p.market = 'points' AND p.source = 'main') AS last_price_at,
             (SELECT COUNT(*)::int FROM line_odds o JOIN line_games g2 ON g2.book = o.book AND g2.game_id = o.game_id
-               WHERE o.book = g.book AND ${active("o", "g2")}) AS lines_now
+               WHERE o.book = g.book AND o.market = 'points' AND o.source = 'main' AND ${active("o", "g2")}) AS lines_now
      FROM line_games g GROUP BY g.book`
   );
   return rows;
