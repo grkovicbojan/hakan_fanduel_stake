@@ -81,7 +81,7 @@ test("/lines/compare: FanDuel against Tipico, start time from Stake, started gam
     sections: ["main", "double_double"],
     rows: [
       row("main", "main", "points", "over", 22.5, 1.85, "Al A"), // better line, similar odds → shown
-      row("main", "main", "points", "under", 26.5, 1.6, "Al A"), // better line, 0.30 lower → not shown
+      row("main", "main", "points", "under", 26.5, 1.6, "Al A"), // better line, 0.30 lower → optional in the UI
       row("main", "main", "points", "over", 10.5, 1.85, "Bo B"), // same line, higher odds → shown
       row("double_double", "combo", "double_double", "yes", 0, 2.5, "Al A") // higher → shown
     ]
@@ -97,8 +97,10 @@ test("/lines/compare: FanDuel against Tipico, start time from Stake, started gam
     assert.deepEqual(got.slice(0, 1), ["Al A Player Points over 24.5→22.5 better_similar"]);
     assert.ok(got.includes("Bo B Player Points over 10.5→10.5 same_higher"));
     assert.ok(got.includes("Al A Double Double yes null→null combo_higher"));
-    assert.ok(!got.some((g) => g.includes("under 24.5→26.5")));
+    assert.ok(got.includes("Al A Player Points under 24.5→26.5 better_lower"));
     const a = body.rows[0];
+    assert.equal(a.otherGameId, "t1");
+    assert.equal(a.otherPlayerKey, "ala");
     assert.equal(a.openingLine, 24.5);
     assert.equal(a.openingCaptured, false);
     assert.equal(a.currentMainline, 24.5);
@@ -183,4 +185,59 @@ test("partial FanDuel pages preserve previous prices, expiry and main-line histo
   assert.equal((await store.activeLines()).filter((r) => r.game_id === "888").length, 3);
   assert.equal((await store.mainlineHistory("fanduel", "888", "ala")).length, 1);
   assert.equal((await pool.query("SELECT * FROM line_odds_history WHERE game_id='888'")).rowCount, 3);
+});
+
+test("/lines/compare: same-line and FanDuel main-line filters work separately and together", async () => {
+  const fixture = { teamsKey: "indianapacers-portlandtrailblazers", gameName: "Portland @ Indiana", at: new Date() };
+  const points = (name, line, odds, source = "main") => row(source, source, "points", "over", line, odds, name);
+  await store.ingestPage({
+    ...fixture, book: "fanduel", gameId: "fd-portland", pageUrl: "https://x/fd-portland",
+    sections: ["main", "alt", "milestone"], rows: [
+      points("Deni Avdija", 25.5, 1.8772), points("Deni Avdija", 44.5, 31, "milestone"),
+      points("Pascal Siakam", 22.5, 2.02), points("Pascal Siakam", 39.5, 26, "milestone"),
+      points("Bo B", 15.5, 1.9), points("Bo B", 15.5, 2.1, "alt"), points("Bo B", 14.5, 1.8, "alt")
+    ]
+  });
+  await store.ingestPage({
+    ...fixture, book: "tipico", gameId: "tp-portland", pageUrl: "https://x/tp-portland",
+    startTime: new Date(Date.now() + 3600000), sections: ["main"], rows: [
+      points("Deni Avdija", 25.5, 1.85, "line"), points("Pascal Siakam", 22.5, 1.95, "line"),
+      points("Bo B", 15.5, 2, "line"), points("Bo B", 14.5, 1.8, "line")
+    ]
+  });
+  const server = express().use("/lines", createLinesRouter()).listen(0, "127.0.0.1");
+  try {
+    await new Promise((resolve) => server.once("listening", resolve));
+    const read = async (query) => {
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/lines/compare?book=tipico${query}`);
+      assert.equal(res.status, 200);
+      return (await res.json()).rows.filter((r) => r.fdGameId === "fd-portland");
+    };
+    const all = await read("");
+    assert.equal(all.filter((r) => r.fdSource === "milestone").length, 2);
+    const unfiltered = await read("&allLines=1");
+    assert.equal(unfiltered.length, 8);
+    assert.ok(unfiltered.some((r) => r.type === "worse" && r.lineDiff < 0));
+    assert.ok(unfiltered.some((r) => r.type === "same_equal" && r.oddsDiff === 0));
+    assert.ok(unfiltered.some((r) => r.type === "same_lower" && r.oddsDiff < 0));
+    const exact = await read("&allLines=1&sameLineOnly=1");
+    assert.equal(exact.length, 4);
+    assert.ok(exact.every((r) => r.fdLine === r.otherLine));
+    const same = await read("&sameLineOnly=1");
+    assert.equal(same.length, 4);
+    assert.ok(same.every((r) => r.fdLine === r.otherLine));
+    assert.ok(same.some((r) => r.fdSource === "alt" && r.type === "same_equal"));
+    const main = await read("&mainLineOnly=1");
+    assert.equal(main.length, 2);
+    assert.ok(main.every((r) => r.fdSource === "main" && !r.fdCalculated));
+    assert.ok(main.some((r) => r.fdLine !== r.otherLine));
+    const both = await read("&sameLineOnly=1&mainLineOnly=1");
+    assert.deepEqual(both.map((r) => [r.player, r.fdLine, r.otherLine, r.fdOdds, r.type]).sort(), [
+      ["Bo B", 15.5, 15.5, 1.9, "same_higher"],
+      ["Deni Avdija", 25.5, 25.5, 1.8772, "same_lower"],
+      ["Pascal Siakam", 22.5, 22.5, 2.02, "same_lower"]
+    ]);
+  } finally {
+    server.close();
+  }
 });

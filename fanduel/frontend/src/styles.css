@@ -779,6 +779,27 @@ pre.source {
   color: var(--muted);
   font-size: 13px;
 }
+.line-options {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.line-options label {
+  min-height: 34px;
+  color: var(--text);
+  cursor: pointer;
+}
+.line-options label:has(:checked) {
+  color: var(--accent);
+  font-weight: 600;
+}
+.line-options label:has(:disabled) {
+  color: var(--muted);
+  cursor: default;
+}
 .dt-bar input.dt-search {
   width: 260px;
 }

@@ -116,6 +116,9 @@ export function createLinesRouter() {
     try {
       const book = String(req.query.book || "tipico");
       if (!BOOKS.includes(book)) return res.status(400).json({ message: `Unknown book. Use one of: ${BOOKS.join(", ")}` });
+      const mainLineOnly = req.query.mainLineOnly === "1";
+      const sameLineOnly = req.query.sameLineOnly === "1";
+      const allLines = req.query.allLines === "1";
 
       const lines = await activeLines();
       const byGame = new Map();
@@ -139,7 +142,8 @@ export function createLinesRouter() {
         const names = (rows) => new Map(rows.map((r) => [r.player_key, r.player_name]));
         const sameAs = matchPlayerKeys(names(g.fd), names(g.other));
         const other = g.other.map((r) => ({ ...toOffer(r), playerKey: sameAs.get(r.player_key) ?? r.player_key }));
-        for (const c of compareOffers(fanduelOffers(g.fd.map(toOffer)), other)) {
+        const fdOffers = fanduelOffers(g.fd.map(toOffer), { mainLineOnly });
+        for (const c of compareOffers(fdOffers, other, { sameLineOnly, allLines })) {
           const fdRow = c.fd.row;
           const otherRow = c.other.row;
           const m = mains.get(`${fdRow.game_id}|${fdRow.player_key}`);
@@ -154,6 +158,8 @@ export function createLinesRouter() {
             fdCalculated: c.fd.calculated,
             fdSource: c.fd.source,
             book,
+            otherGameId: otherRow.game_id,
+            otherPlayerKey: otherRow.player_key,
             otherLine: c.other.market === "points" ? c.other.line : null,
             otherOdds: c.other.odds,
             lineDiff: c.lineDiff,

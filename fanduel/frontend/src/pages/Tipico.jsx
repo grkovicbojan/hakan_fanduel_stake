@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import DataTable from "../components/DataTable.jsx";
 import { api } from "../lib/api.js";
+import { MIN_ODDS_GAP, passesOddsGap } from "../lib/oddsGap.js";
 
 // FanDuel compared with Tipico by line (client requirements, December 2026).
 const BOOK = "tipico";
@@ -21,6 +22,12 @@ const side = (s) => (s === "yes" ? "Yes" : s === "over" ? "Over" : "Under");
 const opening = (r) => (r.openingLine == null ? "–" : r.openingCaptured ? `${r.openingLine}` : `${r.openingLine} (first recorded)`);
 const ms = (v) => (v ? new Date(v).getTime() : null);
 const isPoints = (r) => r.market === "Player Points";
+const sourceLabels = { main: "Main", alt: "Alt", milestone: "Milestone" };
+const oddsType = (r) => {
+  if (r.fdCalculated) return "Calculated Odds";
+  const source = sourceLabels[r.fdSource];
+  return source ? `Original · ${source}` : "Original";
+};
 
 export default function Tipico() {
   const [view, setView] = useState("compare");
@@ -90,12 +97,25 @@ function Comparisons({ onHistory }) {
   const [error, setError] = useState("");
   const [type, setType] = useState("all");
   const [market, setMarket] = useState("all");
+  const [filterOddsGap, setFilterOddsGap] = useState(true);
+  const [sameLineOnly, setSameLineOnly] = useState(true);
+  const [mainLineOnly, setMainLineOnly] = useState(false);
+  const pointsOnly = sameLineOnly || mainLineOnly;
+
+  function changeLineOptions(same, main) {
+    setSameLineOnly(same);
+    setMainLineOnly(main);
+    if ((same && type === "better") || type === "combo") setType("all");
+    if (market !== "Player Points") setMarket("all");
+    setData(null);
+    setError("");
+  }
 
   useEffect(() => {
     let alive = true;
     const load = () =>
       api
-        .getLinesCompare(BOOK)
+        .getLinesCompare(BOOK, { sameLineOnly, mainLineOnly })
         .then((d) => alive && (setData(d), setError("")))
         .catch((e) => alive && setError(e.message));
     load();
@@ -104,19 +124,20 @@ function Comparisons({ onHistory }) {
       alive = false;
       clearInterval(t);
     };
-  }, []);
+  }, [sameLineOnly, mainLineOnly]);
 
   const rows = useMemo(
     () =>
       (data?.rows ?? []).filter(
         (r) =>
+          (!filterOddsGap || passesOddsGap(r.oddsDiff)) &&
           (type === "all" ||
             (type === "better" && r.type.startsWith("better")) ||
             (type === "same" && r.type === "same_higher") ||
             (type === "combo" && r.type === "combo_higher")) &&
           (market === "all" || r.market === market)
       ),
-    [data, type, market]
+    [data, type, market, filterOddsGap]
   );
 
   const columns = [
@@ -130,8 +151,8 @@ function Comparisons({ onHistory }) {
     {
       key: "fdCalculated",
       label: "Odds type",
-      text: (r) => (r.fdCalculated ? "Calculated Odds" : "Original"),
-      render: (r) => (r.fdCalculated ? <span className="badge badge--calc">Calculated Odds</span> : "Original")
+      text: oddsType,
+      render: (r) => (r.fdCalculated ? <span className="badge badge--calc">Calculated Odds</span> : oddsType(r))
     },
     { key: "book", label: "Book", text: () => BOOK_NAME },
     { key: "otherLine", label: `${BOOK_NAME} line`, className: () => "num", text: (r) => r.otherLine ?? "–" },
@@ -179,24 +200,39 @@ function Comparisons({ onHistory }) {
       {error && <p>Could not load: {error}</p>}
       <DataTable
         rows={rows}
-        rowKey={(r) => `${r.fdGameId}|${r.playerKey}|${r.market}|${r.side}|${r.fdLine}|${r.otherLine}|${r.otherOdds}`}
+        rowKey={(r) => [r.fdGameId, r.otherGameId, r.playerKey, r.otherPlayerKey, r.market, r.side, r.fdLine, r.otherLine].join("|")}
         columns={columns}
         noun="results"
         pageSize={50}
-        empty={
-          data
-            ? `No results now. Results appear when both FanDuel and ${BOOK_NAME} have the same game and player, and ${BOOK_NAME} has a better line or a higher price. Games that have started are not shown.`
-            : "Loading…"
-        }
+        empty={error ? "Comparison unavailable." : !data ? "Loading…" :
+          "No pre-game comparisons match the current filters."}
         toolbar={
           <>
+            <div className="line-options" role="group" aria-label="Line comparison">
+              <label>
+                <input type="checkbox" checked={sameLineOnly}
+                  onChange={(e) => changeLineOptions(e.target.checked, mainLineOnly)} />
+                Same line only
+              </label>
+              <label>
+                <input type="checkbox" checked={mainLineOnly}
+                  onChange={(e) => changeLineOptions(sameLineOnly, e.target.checked)} />
+                FanDuel main line only
+              </label>
+              <label>
+                <input type="checkbox" checked={filterOddsGap}
+                  onChange={(e) => setFilterOddsGap(e.target.checked)} />
+                Absolute odds difference ≥ {MIN_ODDS_GAP.toFixed(2)}
+              </label>
+            </div>
             <select value={type} onChange={(e) => setType(e.target.value)} aria-label="Result type">
               <option value="all">All types</option>
-              <option value="better">Better line (higher or similar odds)</option>
+              <option value="better" disabled={sameLineOnly}>Better line</option>
               <option value="same">Same line, higher odds</option>
-              <option value="combo">Double / Triple Double, higher odds</option>
+              <option value="combo" disabled={pointsOnly}>Double / Triple Double, higher odds</option>
             </select>
-            <select value={market} onChange={(e) => setMarket(e.target.value)} aria-label="Market">
+            <select value={pointsOnly ? "Player Points" : market} disabled={pointsOnly}
+              onChange={(e) => setMarket(e.target.value)} aria-label="Market">
               <option value="all">All markets</option>
               <option>Player Points</option>
               <option>Double Double</option>
@@ -207,7 +243,9 @@ function Comparisons({ onHistory }) {
         }
       />
       <p className="muted small">
-        Line diff: how much better {BOOK_NAME}'s line is (Over: lower, Under: higher). Calculated Odds are not FanDuel prices: they
+        The odds filter shows prices at least {MIN_ODDS_GAP.toFixed(2)} apart in either direction. Uncheck it to see all
+        prices matching your other filters. A better line means a lower Over or a higher Under.
+        Calculated Odds are not FanDuel prices: they
         are estimated fair odds for a side FanDuel does not offer (FanDuel odds × 1.07, then fair ÷ (fair − 1), an assumed 7%
         margin). Odds are rounded to 4 decimals for display only.
       </p>

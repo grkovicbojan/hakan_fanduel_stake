@@ -36,9 +36,21 @@ Cleanup and fixes (2026-12-05):
 
 ## Tipico page: FanDuel vs Tipico by line (started 2026-12-05)
 
-The client's requirements: player points (main and alt lines), Double Double and Triple Double; three result
-types (better line with similar or higher odds, same line with higher odds); calculated opposite odds
-(× 1.07); and the full history of FanDuel's main line. Page: `/fanduel/tipico`. Code: `backend/src/lines/`.
+Page: `/fanduel/tipico`. Code: `backend/src/lines/`. The comparison includes player points (main and alt lines),
+Double Double and Triple Double, calculated opposite odds (× 1.07) and FanDuel's main-line history.
+The page opens with **Same line only** and **Absolute odds difference ≥ 0.10** checked.
+The odds filter compares the unrounded difference (Tipico minus FanDuel) in either direction.
+It keeps −0.10 and +0.10, but hides −0.09, 0 and +0.09. Uncheck it to see every price matching
+the other filters, without fetching a new snapshot. Uncheck **Same line only** as well to include
+different lines (both better and worse) and Double/Triple Double.
+
+The page requests `GET /lines/compare?book=tipico&allLines=1` so the API returns both price directions.
+Clients omitting `allLines` keep the previous comparison rules. The two Player Points filters are independent:
+- **Same line only** (`sameLineOnly=1`): match the same player, side and points threshold, even when Tipico's
+  odds are equal or lower. Select “Same line, higher odds” to narrow these results.
+- **FanDuel main line only** (`mainLineOnly=1`): use only posted FanDuel Player Points prices, before alternative
+  or milestone offers can replace them. No calculated opposite side. With both boxes checked, compare only the
+  actual main line with the matching Tipico line.
 
 - **FanDuel:** every NBA game page the extension sends to `/api/scrape` is also read by
   `lines/fanduelProps.js` ("Player Points", "<Player> - Alt Points", "Player Double Double",

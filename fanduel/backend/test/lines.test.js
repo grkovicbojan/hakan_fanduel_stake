@@ -24,13 +24,15 @@ test("requirements section 11, every row", () => {
   assert.equal(classify(fd, pts("over", 22.5, 1.8)), "better_similar"); // better line, exactly 0.10 lower
   assert.equal(classify(fd, pts("over", 22.5, 1.85)), "better_similar"); // better line, up to 0.10 lower
   assert.equal(classify(fd, pts("over", 22.5, 5.0)), "better_higher"); // better line, higher odds, no limit
-  assert.equal(classify(fd, pts("over", 22.5, 1.79)), null); // better line, more than 0.10 lower
+  assert.equal(classify(fd, pts("over", 22.5, 1.79)), "better_lower");
   assert.equal(classify(fd, pts("over", 26.5, 3.0)), null); // worse line
 });
 
 test("under: a higher line is better", () => {
   const fd = pts("under", 24.5, 1.9);
   assert.equal(classify(fd, pts("under", 26.5, 1.85)), "better_similar");
+  assert.equal(classify(fd, pts("under", 26.5, 1.8)), "better_similar");
+  assert.equal(classify(fd, pts("under", 26.5, 1.79)), "better_lower");
   assert.equal(classify(fd, pts("under", 26.5, 2.0)), "better_higher");
   assert.equal(classify(fd, pts("under", 22.5, 2.5)), null);
   assert.equal(lineDifference(fd, pts("under", 26.5, 2)), 2);
@@ -38,10 +40,10 @@ test("under: a higher line is better", () => {
 });
 
 test("odds from American odds do not flip the 0.10 rule", () => {
-  // FanDuel -110 = 1.909090…; 1.81 is 0.0990… lower → shown; 1.80 is 0.109… lower → not shown
+  // FanDuel -110 = 1.909090…; 1.81 is similar, 1.80 is more than 0.10 lower.
   const fd = pts("over", 24.5, americanToDecimal("-110"));
   assert.equal(classify(fd, pts("over", 23.5, 1.81)), "better_similar");
-  assert.equal(classify(fd, pts("over", 23.5, 1.8)), null);
+  assert.equal(classify(fd, pts("over", 23.5, 1.8)), "better_lower");
 });
 
 test("double double / triple double: higher odds only, same market", () => {
@@ -67,7 +69,7 @@ test("FanDuel offers: best price per line, missing side calculated and marked", 
   assert.equal(find("under", 26.5)[0].odds, calculatedOpposite(2.04));
 });
 
-test("compareOffers: all lines against each other, better lines first", () => {
+test("compareOffers: sort better lines with lower prices after the original results", () => {
   const p = { playerKey: "x", playerName: "X" };
   const fd = fanduelOffers([
     { ...p, ...pts("over", 24.5, 1.9), source: "main" },
@@ -78,7 +80,45 @@ test("compareOffers: all lines against each other, better lines first", () => {
     { ...p, ...pts("over", 22.5, 1.85) },
     { ...p, ...pts("under", 26.5, 1.7) }
   ]);
-  assert.deepEqual(res.map((r) => [r.type, r.other.line]), [["better_similar", 22.5], ["same_higher", 24.5]]);
+  assert.deepEqual(res.map((r) => [r.type, r.other.line]), [
+    ["better_similar", 22.5], ["same_higher", 24.5], ["better_lower", 26.5]
+  ]);
+});
+
+test("same line only matches points on the same side, including lower and equal Tipico prices", () => {
+  const options = { sameLineOnly: true };
+  const fd = pts("under", 22.5, 2.02);
+  assert.equal(classify(fd, pts("under", 22.5, 1.95), options), "same_lower");
+  assert.equal(classify(fd, pts("under", 22.5, 2.02), options), "same_equal");
+  assert.equal(classify(fd, pts("under", 22.5, 2.05), options), "same_higher");
+  assert.equal(classify(fd, pts("under", 23.5, 2.05), options), null);
+  assert.equal(classify(fd, pts("over", 22.5, 2.05), options), null);
+  const dd = { market: "double_double", side: "yes", line: 0, odds: 2 };
+  assert.equal(classify(dd, { ...dd, odds: 3 }, options), null);
+});
+
+test("all lines retains both price directions without mixing markets, sides or exact-line filters", () => {
+  const fd = pts("over", 24.5, 1.9);
+  const all = { allLines: true };
+  assert.equal(classify(fd, pts("over", 24.5, 1.9), all), "same_equal");
+  assert.equal(classify(fd, pts("over", 24.5, 1.6), all), "same_lower");
+  assert.equal(classify(fd, pts("over", 25.5, 2.1), all), "worse");
+  assert.equal(classify(fd, pts("under", 24.5, 2.1), all), null);
+  assert.equal(classify(fd, pts("over", 25.5, 2.1), { ...all, sameLineOnly: true }), null);
+  const dd = { market: "double_double", side: "yes", line: 0, odds: 2 };
+  assert.equal(classify(dd, dd, all), "combo_equal");
+  assert.equal(classify(dd, { ...dd, odds: 1.7 }, all), "combo_lower");
+  assert.equal(classify(dd, { ...dd, market: "triple_double" }, all), null);
+});
+
+test("main line only chooses the posted main price before merging duplicates and calculating sides", () => {
+  const offers = fanduelOffers([
+    { ...pts("over", 25.5, 2.1), source: "alt" },
+    { ...pts("over", 25.5, 1.88), source: "main" },
+    { ...pts("over", 44.5, 31), source: "milestone" },
+    { ...pts("under", 25.5, 1.95), source: "alt" }
+  ], { mainLineOnly: true });
+  assert.deepEqual(offers, [{ ...pts("over", 25.5, 1.88), source: "main", calculated: false }]);
 });
 
 test("FanDuel page: main, alt, double double, triple double", () => {
