@@ -37,9 +37,10 @@ Cleanup and fixes (2026-12-05):
 ## Tipico page: FanDuel vs Tipico by line (started 2026-12-05)
 
 Page: `/fanduel/tipico`. The comparison endpoint (`GET /lines/compare?book=tipico`) shows
-different full-game Player Points main lines only, matching game, player and side. Both posted
-prices are included even if equal. Every nonzero line difference is eligible. Line diff is
-Tipico minus FanDuel for both Over and Under. The old comparison options no longer apply.
+different full-game Player Points main lines only, matching game and player. Line diff is Tipico
+minus FanDuel. Show only Over for a negative difference and only Under for a positive difference.
+Both books must quote the selected side. Never substitute the opposite side. Equal lines are
+excluded, but both posted prices are displayed regardless of the odds difference, even if zero.
 
 - **FanDuel:** only the “Player Points” market is compared. A closed or truncated main market
   can't replace a complete snapshot. An incomplete optional market doesn't block a complete main.
@@ -71,6 +72,19 @@ Tipico minus FanDuel for both Over and Under. The old comparison options no long
   - Tipico 1.5.0 also checks rendered labels in other market groups for a player name followed by a team
     in parentheses. Diagnostic messages report counts in English. The Tipico page shows the latest recorded
     player price time separately from the latest page check when no prices are active.
+
+  - Tipico **1.6.0** uses a 30-second watchdog to repair missing alarms, a single active round with
+    cancellation on Stop/Restart, and recovery after worker interruption, reconnect or ten minutes
+    without a completed round. A page visit is bounded to 60 seconds and a failed visit gets one new
+    collector tab, except for a No Service response. Only the extension's own pinned, inactive collector
+    tab may be closed. A late player section has a separate eight-second discovery window.
+  - Heartbeat and collection POSTs time out after 10 seconds per attempt. A network error, timeout or
+    server failure gets one retry after one second; authorization failures and 429 are not retried.
+    The popup shows progress, last error-free round and last prices. The admin card separates lost
+    heartbeats, stale rounds, missing sections, parse failures and received prices. The server's existing
+    latest-log field holds up to ten recent lines plus ten recent incidents (UTC), not an unlimited archive.
+    Recovery requires Chrome to be running and able to execute extension events. A running extension
+    cannot guarantee that the bookmaker has posted player prices.
 
 After updating the packages, download the new ZIPs from the admin Extension page. Replace the files in each
 existing unpacked extension folder, reload it at `chrome://extensions` and reload the open game tabs.

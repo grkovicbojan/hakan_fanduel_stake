@@ -1,60 +1,89 @@
-// Remote control, shared by every extension (scripts/pack-extension.mjs copies this file into each zip).
-// Every 30 s the extension tells the server what it is doing; the server answers with the admin's latest
-// command (start / stop) from the website's Extension page, which the extension then carries out once.
+// Shared extension control and bounded JSON uploads. A stalled request must not
+// hold the heartbeat lock through all subsequent alarms.
 const ALARM = "remote-heartbeat";
 const KEY = "remote";
 
-/**
- * @param {{ kind: string, apiBase: string, key: string,
- *   status: () => Promise<{ running: boolean, url?: string, summary?: string, log?: string[] }>,
- *   apply: (command: { id: string, action: "start" | "stop", url?: string }) => Promise<void> }} options
- */
-export function setupRemote({ kind, apiBase, key, status, apply }) {
+export async function postJson(url, headers, payload, signal) {
+  const body = JSON.stringify(payload);
+  for (let attempt = 0; ; attempt++) {
+    signal?.throwIfAborted();
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    signal?.addEventListener("abort", abort, { once: true });
+    const timer = setTimeout(abort, 10_000);
+    try {
+      const response = await fetch(url, {
+        method: "POST", headers: { "content-type": "application/json", ...headers },
+        body, signal: controller.signal
+      });
+      if (!response.ok) {
+        // Don't repeat invalid requests or rate-limited requests.
+        throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status });
+      }
+      const data = await response.json();
+      if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Invalid server response");
+      return data;
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (attempt || (error.status && error.status < 500 && error.status !== 408)) {
+        if (controller.signal.aborted) throw new Error("Request timed out after 10 s");
+        throw error;
+      }
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+}
+
+export function setupRemote({ kind, apiBase, key, status, apply, onConnection }) {
   let beating = null;
 
   async function beat() {
     const saved = (await chrome.storage.local.get(KEY))[KEY] ?? {};
-    if (!saved.clientId) saved.clientId = crypto.randomUUID();
     const store = (patch) => chrome.storage.local.set({ [KEY]: Object.assign(saved, patch) });
+    if (!saved.clientId) await store({ clientId: crypto.randomUUID() });
     let reply;
     try {
-      if (!key) throw new Error("no control key: download the extension again from the website");
-      const response = await fetch(`${apiBase}/ext/heartbeat`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-extension-key": key },
-        body: JSON.stringify({
-          clientId: saved.clientId,
-          kind,
-          version: chrome.runtime.getManifest().version,
-          ackedCommandId: saved.lastCommandId ?? null,
-          ...(await status())
-        })
+      if (!key) throw new Error("Missing control key. Download the extension again.");
+      reply = await postJson(apiBase + "/ext/heartbeat", { "x-extension-key": key }, {
+        clientId: saved.clientId, kind, version: chrome.runtime.getManifest().version,
+        ackedCommandId: saved.lastCommandId ?? null, ...(await status())
       });
-      reply = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(reply.message ?? `the server answered ${response.status}`);
+      if (!Object.hasOwn(reply, "command")) throw new Error("Invalid heartbeat response");
     } catch (error) {
+      const failedBefore = Boolean(saved.lastError);
       await store({ lastError: error.message, lastErrorAt: Date.now() });
+      if (!failedBefore) await onConnection?.(false, error.message);
       return;
     }
+    const gap = saved.lastContactAt ? Date.now() - saved.lastContactAt : 0;
+    const recovered = saved.lastError || gap > 75_000;
     await store({ lastContactAt: Date.now(), lastError: null });
     const command = reply.command;
-    if (!command?.id || command.id === saved.lastCommandId) return;
-    await store({ lastCommandId: command.id }); // before carrying it out, so it never runs twice
-    try {
-      await apply(command);
-    } catch (error) {
-      await store({ lastError: `${command.action}: ${error.message}`, lastErrorAt: Date.now() });
+    if (command?.id && command.id !== saved.lastCommandId) {
+      try {
+        await apply(command);
+        await store({ lastCommandId: command.id, commandError: null });
+      } catch (error) {
+        await store({ commandError: `${command.action}: ${error.message}` });
+        return; // no success acknowledgement; retry on the next heartbeat
+      }
+      return beat();
     }
-    await beat(); // report the new state at once (it sends the command's id back as done)
+    if (recovered) await onConnection?.(true, `last contact ${Math.round(gap / 1000)} s ago`);
   }
 
   const run = () => (beating ??= beat().finally(() => (beating = null)));
-
+  async function ensureAlarm() {
+    if (!(await chrome.alarms.get(ALARM))) {
+      await chrome.alarms.create(ALARM, { periodInMinutes: 0.5, when: Date.now() + 1000 });
+    }
+  }
   chrome.alarms.onAlarm.addListener((alarm) => {
-    if (alarm.name === ALARM) void run();
+    if (alarm.name === ALARM) void run().catch(console.error);
   });
-  // Chrome may drop alarms when it restarts or the extension is reloaded: check on every service-worker start.
-  void chrome.alarms.get(ALARM).then((alarm) => {
-    if (!alarm) chrome.alarms.create(ALARM, { periodInMinutes: 0.5, when: Date.now() + 1000 });
-  });
+  void ensureAlarm().catch(console.error);
+  return { run, ensureAlarm };
 }

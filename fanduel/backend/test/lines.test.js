@@ -11,16 +11,21 @@ const point = (line, odds, side = "over", source = "main") => ({
   player_key: "ala", player_name: "Al A", market: "points", side, line, odds, source
 });
 
-for (const side of ["over", "under"]) {
-  test(`different main lines: all directions and sizes, including identical prices (${side})`, () => {
-    for (const line of [20.5, 18.5, 21.5, 17.5, 22.5, 14.5]) {
+for (const [side, lines] of [["over", [14.5, 15.5, 16.5]], ["under", [18.5, 19.5, 20.5]]]) {
+  test(`FanDuel 17.5: show only ${side} for Tipico ${lines.join(", ")}, regardless of price`, () => {
+    const opposite = side === "over" ? "under" : "over";
+    const fd = point(17.5, 1.9, side);
+    const fdOpposite = point(17.5, 2.05, opposite);
+    for (const line of lines) {
+      const otherOpposite = point(line, 3, opposite);
       for (const odds of [1.2, 1.8, 1.89, 1.9, 1.91, 2, 4.5]) {
-        const fd = point(19.5, 1.9, side);
         const other = point(line, odds, side);
-        assert.deepEqual(compareMainLines([fd], [other]), [
-          { fd, other, lineDiff: line - 19.5, oddsDiff: odds - 1.9 }
+        assert.deepEqual(compareMainLines([fdOpposite, fd], [other, otherOpposite]), [
+          { fd, other, lineDiff: line - 17.5, oddsDiff: odds - 1.9 }
         ]);
       }
+      assert.deepEqual(compareMainLines([fdOpposite], [point(line, 2, side), otherOpposite]), []);
+      assert.deepEqual(compareMainLines([fd, fdOpposite], [otherOpposite]), []);
     }
   });
 }
@@ -49,9 +54,9 @@ test("main lines compare only the same player and side, without calculating miss
   assert.deepEqual(compareMainLines([fd], [point(20.5, 2, "under")]), []);
   assert.deepEqual(compareMainLines([fd], [{ ...point(20.5, 2), player_key: "other", player_name: "Other Name" }]), []);
   const cam = { ...fd, player_key: "camjohnson", player_name: "Cam Johnson" };
-  const cameron = { ...point(21.5, 1.9), player_key: "cameronjohnson", player_name: "Cameron Johnson" };
+  const cameron = { ...point(18.5, 1.9), player_key: "cameronjohnson", player_name: "Cameron Johnson" };
   assert.equal(compareMainLines([cam], [cameron]).length, 1);
-  assert.equal(compareMainLines([cam], [cameron, { ...cam, line: 20.5 }]).length, 1);
+  assert.equal(compareMainLines([cam], [cameron, { ...cam, line: 17.5 }])[0].other.player_key, "camjohnson");
 });
 
 test("conflicting main thresholds never produce a cross product", () => {

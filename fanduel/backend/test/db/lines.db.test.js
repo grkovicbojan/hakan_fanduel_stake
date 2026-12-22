@@ -81,7 +81,7 @@ test("/lines/compare: FanDuel against Tipico, start time from Stake, started gam
     sections: ["main", "double_double"],
     rows: [
       row("main", "main", "points", "over", 22.5, 1.9, "Al A"), // equal price, different threshold
-      row("main", "main", "points", "under", 22.5, 1.6, "Al A"), // lower price, different threshold
+      row("main", "main", "points", "under", 22.5, 1.6, "Al A"), // opposite side → excluded
       row("main", "main", "points", "over", 10.5, 1.85, "Bo B"), // same line → excluded
       row("double_double", "combo", "double_double", "yes", 0, 2.5, "Al A") // combo → excluded
     ]
@@ -98,8 +98,7 @@ test("/lines/compare: FanDuel against Tipico, start time from Stake, started gam
     const base = `http://127.0.0.1:${server.address().port}/lines`;
     const body = await (await fetch(`${base}/compare?book=tipico`)).json();
     assert.deepEqual(body.rows.map(r => [r.player, r.side, r.fdLine, r.otherLine, r.fdOdds, r.otherOdds, r.lineDiff]), [
-      ["Al A", "over", 24.5, 22.5, 1.9, 1.9, -2],
-      ["Al A", "under", 24.5, 22.5, 1.9, 1.6, -2]
+      ["Al A", "over", 24.5, 22.5, 1.9, 1.9, -2]
     ]);
     assert.ok(body.rows.every(r => r.market === "Player Points" && r.fdSource === "main" &&
       r.otherSource === "main" && !r.fdCalculated));
@@ -115,7 +114,15 @@ test("/lines/compare: FanDuel against Tipico, start time from Stake, started gam
     // No Stake fixture: the current Tipico game, not the past meeting, determines start time.
     await pool.query("UPDATE line_games SET start_time = NOW() + INTERVAL '2 hours' WHERE game_id = 't1'");
     await pool.query("UPDATE match_website_infos SET start_time = NOW() - INTERVAL '7 hours'");
-    assert.equal((await (await fetch(`${base}/compare?book=tipico`)).json()).rows.length, 2);
+    assert.equal((await (await fetch(`${base}/compare?book=tipico`)).json()).rows.length, 1);
+    await store.ingestPage({
+      ...game, book: "tipico", gameId: "t1", at: at(4.5), sections: ["main"],
+      rows: mainA(26.5, 3.5, 1.6)
+    });
+    const higher = await (await fetch(`${base}/compare?book=tipico`)).json();
+    assert.deepEqual(higher.rows.map(r => [r.side, r.fdLine, r.otherLine, r.fdOdds, r.otherOdds, r.lineDiff]), [
+      ["under", 24.5, 26.5, 1.9, 1.6, 2]
+    ]);
 
     const hist = await (await fetch(`${base}/history?gameId=1&playerKey=ala`)).json();
     assert.deepEqual(hist.rows.map((r) => r.line), [24.5, 25.5, 24.5]);

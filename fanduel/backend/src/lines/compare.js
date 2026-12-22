@@ -28,16 +28,13 @@ export function compareMainLines(fdRows, tipicoRows) {
     if (fdKey !== key && tipico.has(fdKey)) continue; // prefer an exact name
     const player = fd.get(fdKey);
     if (!player || player.ambiguous || other.ambiguous || player.line === other.line) continue;
-    for (const [side, fdRow] of player.sides) {
-      const otherRow = other.sides.get(side);
-      if (!otherRow) continue;
-      results.push({
-        fd: fdRow,
-        other: otherRow,
-        lineDiff: other.line - player.line,
-        oddsDiff: otherRow.odds - fdRow.odds
-      });
-    }
+    // FanDuel is the reference. Only the threshold determines the side.
+    const lineDiff = other.line - player.line;
+    const side = lineDiff < 0 ? "over" : "under";
+    const fdRow = player.sides.get(side);
+    const otherRow = other.sides.get(side);
+    if (!fdRow || !otherRow) continue;
+    results.push({ fd: fdRow, other: otherRow, lineDiff, oddsDiff: otherRow.odds - fdRow.odds });
   }
   return results;
 }

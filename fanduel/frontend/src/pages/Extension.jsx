@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import DataTable from "../components/DataTable.jsx";
 import { api } from "../lib/api.js";
+import { tipicoHealth } from "../lib/tipicoHealth.js";
 
 // Files written by scripts/pack-extension.mjs at build time. Admin only (the server enforces it).
 const BASE = `${import.meta.env.BASE_URL}extension-pack/`;
@@ -32,8 +33,9 @@ export default function Extension() {
         <li>In Chrome, open <code>chrome://extensions</code>.</li>
         <li>Turn on <b>Developer mode</b> (top right).</li>
         <li>
-          Click <b>Load unpacked</b> and choose the unzipped folder. To update, remove the old one first, or load the new
-          folder over it.
+          For a new installation, click <b>Load unpacked</b> and choose the unzipped folder.
+          To update, replace the files in the existing folder and click <b>Reload</b> on the extension.
+          Do not install a second copy. Check the version and last round above.
         </li>
         <li>
           Press <b>Start</b> at the top of this page (or in the extension's own window). Keep Chrome open.
@@ -45,17 +47,18 @@ export default function Extension() {
 
 function ExtensionCard({ ext }) {
   const [open, setOpen] = useState("");
+  const version = JSON.parse(ext.files.find((f) => f.name === "manifest.json").text).version;
   return (
     <div className="website-card" style={{ marginTop: 16 }}>
       <div className="website-card-head">
-        <b>{ext.title}</b>
+        <b>{ext.title} · v{version}</b>
         <span className="badge">{ext.subProject}</span>
       </div>
       <p className="muted">
         {ext.note} Unzips to the folder <code>{ext.folder}</code> · sends to {ext.apiBase}
       </p>
       <p>
-        <a href={`${BASE}${ext.zip}`} download>
+        <a href={`${BASE}${ext.zip}?v=${encodeURIComponent(version)}`} download>
           <b>Download {ext.zip}</b>
         </a>
       </p>
@@ -177,6 +180,7 @@ function ClientCard({ client: c, urls, nowMs, reload }) {
   const [showLog, setShowLog] = useState(false);
   const pending = c.command && !c.commandDone;
   const sportsbook = c.kind === "sportsbook";
+  const [tone, health] = sportsbook ? [] : tipicoHealth(c, nowMs);
   const run = (fn) => async () => {
     setBusy(true);
     setError("");
@@ -196,6 +200,7 @@ function ClientCard({ client: c, urls, nowMs, reload }) {
         <b>{KIND[c.kind] ?? c.kind}</b>
         <span className={`badge badge--${c.online ? "on" : "off"}`}>{c.online ? "Online" : "Offline"}</span>
         <span className={`badge badge--${c.running ? "on" : "wait"}`}>{c.running ? "Running" : "Stopped"}</span>
+        {health && <span className={`badge badge--${tone}`}>{health}</span>}
         {pending && (
           <span className="badge badge--wait">{c.command.action === "start" ? "Start" : "Stop"} sent, waiting…</span>
         )}

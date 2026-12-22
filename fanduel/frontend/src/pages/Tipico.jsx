@@ -138,14 +138,14 @@ function Comparisons({ onHistory }) {
         toolbar={
           <>
             <strong>Player Points · Main lines only</strong>
-            <span className="muted">Line diff = Tipico − FanDuel</span>
+            <span className="muted">Tipico lower → Over · Tipico higher → Under</span>
             {data && <span className="muted">Updated {ago(data.generatedAt)}</span>}
           </>
         }
       />
       <p className="muted small">
-        Only different main lines for the same player and side are shown. Both prices are shown even when equal.
-        Alternate lines, milestones and calculated prices are excluded.
+        Line diff = Tipico − FanDuel. Equal lines are excluded. Both books’ odds are shown for the selected side,
+        even when the odds are equal.
       </p>
     </>
   );
