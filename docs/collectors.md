@@ -54,20 +54,38 @@ post-commit event stream and refresh queue are process-local.
 7. In **Alerts & rules**, an administrator must verify matching NBA Player Points settlement before EV is published. Uncheck if either book changes its rules. EV is (Tipico / adjusted price − 1) × 100 without intermediate rounding. Different thresholds never receive EV. EV is estimated, not guaranteed.
 8. The experimental model uses at least three monotone full-game milestone prices. It interpolates adjusted survival probabilities in logit space or uses an exact milestone, with strict neighbors no more than ten points apart. It complements the probability for Under. No extrapolation, no whole-number push lines. The displayed sensitivity range comes from the two neighboring milestones, not a confidence interval. Predictions are stored and matched against subsequently observed ALT prices, even after Tipico withdraws. Check errors in Details. For future AI review, compare a versioned read-only plausibility classifier on anonymized curves against held-out later quotes by player/game, separately for Over and Under. Do not send user data or screenshots, replace posted prices, or use unvalidated model output as a betting signal. No external AI service is called.
 9. Hiding is per account. Manual restoration and automatic restoration after a detected line or odds change do not stop monitoring.
-10. Game links use the stored, allowlisted sportsbook URL. The feeds do not provide stable player deep links.
+10. Phase 2 opens FanDuel's Player Points tab with a game-bound player, market, threshold and side in the URL fragment. The site may change tabs or remove the fragment. The original game URL remains available. See the player finder below.
 11. Phase 2 reads the shared ledger only up to the earlier of scheduled tip-off or observed live status. The legacy ledger is untouched. FanDuel extension 1.3.0 forwards a recognized live scoreboard even without an open market. The schedule is a fallback, not proof of actual tip-off; a delayed start may be excluded early and an early start needs a visible live marker. Historical games without any reliable cutoff or Phase 2 observation are not inferred to be pre-match.
 12. Every detected FanDuel threshold change, including reversals, is recorded at ingestion and sent independently of comparison matching. The stream refreshes open pages; history remains available for completed games. No collector can recover unseen moves between snapshots.
 13. Enable Web Push per browser in **Alerts & rules**. Six categories: movement, new, odds, line, alt, restored. VAPID keys are generated once and persisted privately. Delivery depends on browser permission, connection and push provider. No subscription is needed for history.
 14. Optional internal Telegram: set P2_INTERNAL_BOT_TOKEN, P2_INTERNAL_CHAT_ID and P2_INTERNAL_EVENTS in the server environment. Comma-separated categories opt in; empty lists disable automatic delivery. Restart the FanDuel server after changing configuration. Never put tokens in Vite variables.
 15. Premium distribution has separate P2_PREMIUM_* settings. Use separate bots and private groups with controlled membership. Only administrators can share manually. Private restoration events and model-only rows are not broadcast automatically. Media is never sent automatically.
 16. On a smartphone, open Details and attach an original PNG/JPEG screenshot. Confirm the local capture time, game or open slip and quoted price. No desktop capture, no automatic control of other apps.
-17. Use the phone's native screen recorder for scrolling and the actual process, then import MP4, MOV or WebM (up to 45 MiB). Private originals are linked to a quote snapshot. SHA-256 identifies stored bytes, not the origin or authenticity of an uploaded file. Device detection and owner confirmation are not hardware attestation. Share only after checking the original for personal information.
+17. Use the phone's native screen recorder for scrolling and the actual process, then import MP4, MOV or WebM (up to 500 MiB per file). Private originals are linked to a quote snapshot. The browser uploads 768 KiB chunks and can retry interrupted transfers while the dialog stays open. Completed files stream from storage; legacy originals remain readable. Telegram bot sharing is limited to 50 MB separately. SHA-256 identifies stored bytes, not the origin or authenticity of an uploaded file. Device detection and owner confirmation are not hardware attestation. Share only after checking the original for personal information.
 18. Evidence ingestion has no wager, account login or device-control interface. Any future execution adapter needs separate legal and sportsbook terms review, isolated credentials, explicit per-action authorization, limits and audit logging. No such adapter is enabled or implemented.
 
 Tests: `backend/test/phase2.test.js` and `backend/test/db/phase2.db.test.js` cover the engine,
 private storage and mocked notifications. Use an isolated disposable PostgreSQL database
 whose name ends in `_test` for database tests. The root gateway tests use a separate
 TEST_DATABASE_URL. Do not run these tests on the operational database.
+
+### Player finder and phone evidence
+
+- Open Details to see the exact source: MAIN is Player Points, ALT is the named player's Alt Points market. A model estimate is not a FanDuel offer; only its reference main is linked. All FanDuel lines lists the latest active main and alternate prices for that game and player, never milestones. Prices appear in decimal and American format.
+- On desktop Chrome, install the FanDuel 1.4.0 update on the device that opens the link. The finder only runs on tagged links. It opens the tab and matching accordion, repeats Show more, and scrolls to an exact matching selection without clicking any price. On iPhone, use Details → Automatic player search → Setup to create a Safari webpage shortcut once. Run it from Safari's Share sheet after opening the link. The shortcut and Chrome content script use the same local source, with no server requests.
+- Without a helper, the link requests the tab and uses browser text navigation for already visible content. Browser and native app support varies. Use Copy player name and the named market if the sportsbook does not preserve the link. Never substitute a milestone or an opposite side.
+- Verify the actual posted quote before capturing. Let the temporary finder message disappear. Game is an event page; Open bet slip is the selection summary before a wager is placed. Use the phone's native screenshot control, then return to Details → Original file → Store original. The website cannot take screenshots of a different app.
+
+### Deferred: automatic video compression (Phase 2, item 17)
+
+Deferred on 2026-12-23. Keep the current 500 MiB upload limit and unaltered originals.
+No compression or higher upload limit has been approved.
+
+When revisiting, compare browser compression before upload on iPhone and Android
+with accepting larger originals on the server and using FFmpeg to create a separate
+sharing copy. The proposed 2 GiB intake limit and 45 MiB Telegram target are options,
+not requirements. Check upload time, phone memory use, storage cost and readability
+of player names, lines and odds. Never label a compressed copy as the original.
 
 ## Phase 1: FanDuel vs Tipico by line (started 2026-12-05)
 

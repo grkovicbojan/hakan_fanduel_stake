@@ -2,16 +2,36 @@ import express from "express";
 import { canAccess, PHASE2 } from "../../../../shared/projects.mjs";
 import { route } from "../../common/http.js";
 import { pool } from "../../common/db/pool.js";
+import { activeLineSql } from "../../common/lines/store.js";
 import { ledger, movement } from "./monitor.js";
 import { categories, destinations, message, telegram, validSubscription } from "./notify.js";
 import { mobile, mountMedia } from "./media.js";
+
+// Only published, pre-match, full-game points prices from the latest
+// FanDuel snapshot. Keep main and alternate thresholds distinct.
+async function playerPoints(gameId, playerKey) {
+  const { rows } = await pool.query(
+    `SELECT o.source, o.line,
+            MAX(o.odds) FILTER (WHERE o.side='over') AS over,
+            MAX(o.odds) FILTER (WHERE o.side='under') AS under,
+            MAX(o.last_seen_at) AS "checkedAt"
+     FROM line_odds o JOIN line_games g USING (book,game_id)
+     JOIN p2_games p ON p.game_id=g.game_id
+     WHERE o.book='fanduel' AND o.game_id=$1 AND o.player_key=$2
+       AND o.market='points' AND o.source IN ('main','alt') AND o.side IN ('over','under')
+       AND p.live_at IS NULL AND (p.starts IS NULL OR p.starts>NOW())
+       AND ${activeLineSql("o", "g")}
+     GROUP BY o.source,o.line ORDER BY o.source DESC,o.line`, [gameId,playerKey]);
+  return rows;
+}
 
 export function phase2Router(monitor, users) {
   const router = express.Router();
   router.use((req, res, next) => {
     res.set("Cache-Control", "private, no-store");
     if (!canAccess(req.user, PHASE2) || req.get("sec-fetch-site") === "cross-site") return res.sendStatus(403);
-    if (req.method !== "GET" && (req.get("x-phase-2") !== "1" || !req.is("application/json"))) return res.sendStatus(403);
+    const binaryChunk = req.method === "POST" && /^\/media\/[a-f0-9-]+\/chunk$/i.test(req.path) && req.is("application/octet-stream");
+    if (req.method !== "GET" && (req.get("x-phase-2") !== "1" || !(binaryChunk || req.is("application/json")))) return res.sendStatus(403);
     if (!monitor.ready) return res.status(503).json({ message: "Phase 2 monitor is starting." });
     req.account = req.user.name;
     req.admin = req.user.isAdmin;
@@ -63,7 +83,8 @@ export function phase2Router(monitor, users) {
       const { rows } = await pool.query(ledger + " AND h.game_id=$1 AND h.player_key=$2 ORDER BY h.at,h.id", [game,player]);
       const estimates = await pool.query(`SELECT prediction,predicted_at,actual_odds,actual_fair,resolved_at FROM p2_estimates
         WHERE prediction->>'fdGame'=$1 AND prediction->>'playerKey'=$2 ORDER BY predicted_at,id`, [game,player]);
-      return res.json({ moves: rows.map(movement), estimates: estimates.rows });
+      const prices = monitor.closed({ fdGame: game }) ? [] : await playerPoints(game, player);
+      return res.json({ moves: rows.map(movement), estimates: estimates.rows, prices });
     }
     const { rows } = await pool.query(`SELECT DISTINCT ON(game_id,player_key) * FROM (${ledger}) m
       ORDER BY game_id,player_key,at DESC,id DESC`);

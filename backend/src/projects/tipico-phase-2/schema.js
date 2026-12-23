@@ -26,4 +26,10 @@ CREATE TABLE IF NOT EXISTS p2_media (
   size integer NOT NULL, original bytea NOT NULL DEFAULT '', sha256 text
 );
 CREATE INDEX IF NOT EXISTS p2_media_owner ON p2_media(account,created_at);
+CREATE TABLE IF NOT EXISTS p2_media_chunks (
+  media_id uuid NOT NULL REFERENCES p2_media(id) ON DELETE CASCADE,
+  byte_offset integer NOT NULL CHECK (byte_offset >= 0),
+  bytes bytea NOT NULL CHECK (octet_length(bytes) > 0),
+  PRIMARY KEY(media_id,byte_offset)
+);
 `;

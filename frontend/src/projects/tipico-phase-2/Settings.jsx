@@ -1,5 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { phase, phaseUrl } from "./api.js";
+import { maxMediaBytes, maxMediaMiB, telegramBytes } from "../../../../shared/media.mjs";
+import { sendOriginal } from "./upload.js";
+import { applicationKey, pushSetup } from "./push.js";
 import { date, odds, precise } from "./tools.js";
 
 // Keep existing push subscriptions on their original worker scope. The new
@@ -26,7 +29,32 @@ async function registration() {
   });
   return reg;
 }
-const supported = () => "Notification" in window && "serviceWorker" in navigator && "PushManager" in window;
+const help = {
+  insecure: "Open Odds Monitor over HTTPS to enable notifications.",
+  unsupported: "This browser does not provide Web Push. On iPhone or iPad, use iOS 16.4 or later and open the app from the Home Screen.",
+  "apple-blocked": "Notifications are blocked. Open Settings → Notifications → Odds Monitor, turn on Allow Notifications, then return here.",
+  blocked: "Allow notifications for this site in your browser settings, then return here.",
+  loading: "Checking notification support…",
+  failed: "Could not prepare notifications. Check your connection and try again."
+};
+
+function PushHelp({ state, retry }) {
+  if (state === "ready") return null;
+  if (state === "install") return <div className="p2-push-help" id="push-guide">
+    <strong>Open Odds Monitor from your Home Screen</strong>
+    <p>This browser tab cannot receive iPhone or iPad notifications.</p>
+    <ol>
+      <li>In Safari, tap Share → Add to Home Screen.</li>
+      <li>Turn on Open as Web App if shown, then tap Add.</li>
+      <li>Launch the new Odds Monitor icon, not a Safari tab.</li>
+      <li>Open Phase 2 → Alerts &amp; rules → Enable push.</li>
+    </ol>
+  </div>;
+  return <div className="p2-push-help" id="push-guide" role="status">
+    {help[state]}
+    {state !== "loading" && <button type="button" onClick={retry}>Check again</button>}
+  </div>;
+}
 
 export function Settings({ board, reload }) {
   const [selected, setSelected] = useState(["movement"]);
@@ -34,43 +62,74 @@ export function Settings({ board, reload }) {
   const [enabled, setEnabled] = useState(false);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const [state, setState] = useState("loading");
+  const [device, setDevice] = useState(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    if (!supported()) return;
+    let active = true;
+    const setup = pushSetup();
+    setState(setup === "ready" ? "loading" : setup);
+    setDevice(null);
+    setNote("");
+    setEnabled(false);
+    if (setup !== "ready") return;
     (async () => {
-      const sub = await (await registration()).pushManager.getSubscription();
-      if (!sub) return;
-      const prefs = await phase("/push/status", { endpoint: sub.endpoint });
-      if (prefs.selected.length) {
+      // The registration is authoritative, even if the browser does not expose
+      // a global PushManager constructor. Prepare it before the permission tap.
+      const manager = (await registration()).pushManager;
+      if (!manager?.subscribe || !manager.getSubscription) {
+        if (active) setState("unsupported");
+        return;
+      }
+      const sub = await manager.getSubscription();
+      const prefs = sub && await phase("/push/status", { endpoint: sub.endpoint });
+      if (!active) return;
+      if (prefs?.selected.length && Notification.permission === "granted") {
         setSelected(prefs.selected);
         setEnabled(true);
       }
-    })().catch(e => setNote(e.message));
-  }, []);
+      setDevice({ manager, sub });
+      setState("ready");
+    })().catch(() => { if (active) setState("failed"); });
+    return () => { active = false; };
+  }, [attempt]);
+
   async function update(remove) {
+    if (!device || state !== "ready") return;
     setBusy(true);
     setNote("");
     try {
-      if (!remove && await Notification.requestPermission() !== "granted") throw Error("Allow notifications in your browser settings.");
-      const worker = await registration();
-      let sub = await worker.pushManager.getSubscription();
-      if (!remove && !sub) sub = await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: board.publicKey });
+      // Subscribe in the click handler itself so WebKit retains user activation.
+      let sub = device.sub;
+      if (!remove && (!sub || Notification.permission !== "granted")) {
+        sub = await device.manager.subscribe({ userVisibleOnly: true, applicationServerKey: applicationKey(board.publicKey) });
+      }
       if (sub) await phase("/push", { subscription: sub, selected: remove ? [] : selected });
       if (remove && sub) await sub.unsubscribe();
+      setDevice({ ...device, sub: remove ? null : sub });
       setEnabled(!remove);
       setNote(remove ? "Push disabled." : "Preferences saved for this device.");
-    } catch (error) { setNote(error.message); }
-    finally { setBusy(false); }
+    } catch (error) {
+      const setup = pushSetup();
+      if (setup !== "ready") {
+        setState(setup);
+        setEnabled(false);
+      } else setNote(error.name === "NotAllowedError" ?
+        "Push was not allowed. Tap Enable push and choose Allow, or check your notification settings." :
+        "Could not save notifications. Please try again. (" + error.name + ")");
+    } finally { setBusy(false); }
   }
   return <div className="p2-settings">
     <div>
       <h3>Device notifications · {enabled ? "On" : "Off"}</h3>
       {Object.entries(board.categories).map(([k,v]) => <label className="p2-check" key={k}>
-        <input type="checkbox" checked={selected.includes(k)} onChange={e =>
+        <input type="checkbox" disabled={busy || state === "loading"} checked={selected.includes(k)} onChange={e =>
           setSelected(e.target.checked ? [...selected,k] : selected.filter(x => x !== k))} />{v}</label>)}
-      {supported() ? <div className="p2-actions">
-        <button className="p2-primary" disabled={busy || !selected.length} onClick={() => update(false)}>{enabled ? "Save categories" : "Enable push"}</button>
+      <PushHelp state={state} retry={() => setAttempt(n => n + 1)} />
+      <div className="p2-actions">
+        <button className="p2-primary" disabled={state !== "ready" || busy || !selected.length} aria-describedby={state !== "ready" ? "push-guide" : undefined} onClick={() => update(false)}>{enabled ? "Save categories" : "Enable push"}</button>
         {enabled && <button disabled={busy} onClick={() => update(true)}>Disable</button>}
-      </div> : <p>Push requires a supported browser and a secure connection.</p>}
+      </div>
       {note && <p role="status">{note}</p>}
     </div>
     <div>
@@ -110,53 +169,64 @@ export function Capture({ row, done }) {
   const [time,setTime] = useState("");
   const [busy,setBusy] = useState(false);
   const [note,setNote] = useState("");
+  const pending = useRef(null);
+  const tooLarge = file && file.size > maxMediaBytes;
   async function upload() {
+    if (!file || tooLarge || busy) return;
     setBusy(true);
+    setNote("Preparing upload…");
     try {
-      const { id } = await phase("/media", { key: row.key, changedAt: row.changedAt, mime: file.type, size: file.size,
-        scene, confirmed, capturedAt: new Date(time).toISOString() });
-      const size = 512 * 1024;
-      for (let offset = 0; offset < file.size; offset += size) {
-        const data = await new Promise((resolve,reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(reader.result.split(",")[1]);
-          reader.onerror = () => reject(reader.error);
-          reader.readAsDataURL(file.slice(offset,offset+size));
-        });
-        const result = await phase("/media/" + id + "/chunk", { bytes: data, offset });
-        setNote(Math.floor(result.offset / file.size * 100) + "% uploaded");
+      if (!pending.current) {
+        const { id } = await phase("/media", { key: row.key, changedAt: row.changedAt, mime: file.type, size: file.size,
+          scene, confirmed, capturedAt: new Date(time).toISOString() });
+        pending.current = { id, offset: 0 };
       }
+      await sendOriginal(file, pending.current, phase, setNote);
+      pending.current = null;
       done();
-    } catch (error) { setNote(error.message); }
-    finally { setBusy(false); }
+    } catch (error) {
+      if (error.status && error.status < 500 && error.status !== 429) pending.current = null;
+      setNote(pending.current ? "Upload interrupted. Keep this window open and tap Resume upload." : error.message);
+    } finally { setBusy(false); }
   }
   return <div className="p2-capture">
     <h3>Link smartphone original</h3>
-    <p>Use your phone’s native screenshot or screen recorder. Show the player, line and odds. For a recording, scroll to the market and show the open slip. Do not crop or edit. Check for private details before sharing.</p>
-    <p>{row.side} · FanDuel {row.fdLine ?? "—"} @ {odds(row.fdOdds)} · Tipico {row.tpLine ?? "—"} @ {odds(row.tpOdds)}</p>
-    <label>Scene<select value={scene} onChange={e => setScene(e.target.value)}>
+    <p><strong>Take a screenshot on the sportsbook page:</strong> iPhone with Face ID: quickly press Side + Volume Up together. With a Home button: press Home + Side or Top. Android: press Power + Volume Down.</p>
+    <p>Return here to choose the unedited screenshot or recording. Store original uploads your file; it does not take the screenshot.</p>
+    <p>{row.side} · FanDuel {row.fdGame && row.kind.toUpperCase()} {row.fdLine ?? "—"} @ {odds(row.fdOdds)} · Tipico {row.tpGame && "MAIN"} {row.tpLine ?? "—"} @ {odds(row.tpOdds)}</p>
+    <label>Scene<select disabled={busy} value={scene} onChange={e => { pending.current = null; setNote(""); setScene(e.target.value); }}>
       {["Game","Open bet slip","Betting process"].map(s => <option key={s}>{s}</option>)}</select></label>
-    <label>Original file · up to 45 MB<input type="file" accept="image/png,image/jpeg,video/mp4,video/quicktime,video/webm"
+    <small>{scene === "Open bet slip" ? "Show the selected player, side, line and odds in the slip before confirmation. No stake or bet is required." :
+      scene === "Game" ? "Show the player, market, line and odds on the event page." : "Use a native screen recording that shows the relevant market and scrolling."} Keep personal and payment details out of view.</small>
+    <label>Original file · up to {maxMediaMiB} MB<input type="file" disabled={busy} accept="image/png,image/jpeg,video/mp4,video/quicktime,video/webm"
       onChange={e => {
         const f = e.target.files[0];
+        pending.current = null;
+        setNote("");
         setConfirmed(false);
         setFile(f);
         if (f) setTime(new Date(f.lastModified - new Date(f.lastModified).getTimezoneOffset()*60000).toISOString().slice(0,19));
       }}/></label>
-    <label>Capture time (local)<input type="datetime-local" step="1" value={time} onChange={e => setTime(e.target.value)}/></label>
-    <label className="p2-check"><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)}/>
+    {tooLarge && <p role="alert" className="p2-red">This file exceeds {maxMediaMiB} MB. Choose a smaller original.</p>}
+    <label>Capture time (local)<input type="datetime-local" step="1" value={time} disabled={busy}
+      onChange={e => { pending.current = null; setNote(""); setTime(e.target.value); }}/></label>
+    <label className="p2-check"><input type="checkbox" disabled={busy} checked={confirmed} onChange={e => setConfirmed(e.target.checked)}/>
       I captured this unedited original on a smartphone and verified the prices and time.</label>
-    <button className="p2-primary" disabled={!file || !time || !confirmed || busy} onClick={upload}>Store original</button> {note}
+    <button className="p2-primary" disabled={!file || tooLarge || !time || !confirmed || busy} onClick={upload}>
+      {busy ? "Uploading…" : pending.current ? "Resume upload" : "Store original"}
+    </button> <span role="status">{note}</span>
+    {busy && <small>Keep this page open until the upload finishes.</small>}
   </div>;
 }
 
 export function Evidence({ files, board }) {
   return files.map(f => <article className="p2-item" key={f.id}>
     <h3>{f.snapshot.player} · {f.scene}</h3>
-    <p>{f.snapshot.game} · Player Points · {f.snapshot.side} · FanDuel {f.snapshot.fdLine ?? "—"} @ {odds(f.snapshot.fdOdds)} · Tipico {f.snapshot.tpLine ?? "—"} @ {odds(f.snapshot.tpOdds)}</p>
+    <p>{f.snapshot.game} · Player Points · {f.snapshot.side} · FanDuel {f.snapshot.fdGame && f.snapshot.kind?.toUpperCase()} {f.snapshot.fdLine ?? "—"} @ {odds(f.snapshot.fdOdds)} · Tipico {f.snapshot.tpGame && "MAIN"} {f.snapshot.tpLine ?? "—"} @ {odds(f.snapshot.tpOdds)}</p>
     <p>Captured {precise(f.captured_at)} · Uploaded {date(f.created_at)} · {f.mime}</p>
     <small>SHA-256 · {f.sha256}</small>
     <a href={phaseUrl("/media/"+f.id)}>Download original</a>
-    <Share board={board} path={"/media/"+f.id+"/share"} />
+    {f.size <= telegramBytes ? <Share board={board} path={"/media/"+f.id+"/share"} /> :
+      board.destinations.length > 0 && <small>This original exceeds the Telegram bot's 50 MB file limit.</small>}
   </article>);
 }

@@ -105,3 +105,35 @@
   .p2-tabs button {font-size:11px}
   .p2-tabs span {display:block;width:fit-content;margin:1px auto}
 }
+.p2-push-help {margin-top:14px;padding:12px 14px;border-radius:9px;background:#eff5ff;color:#213f75;line-height:1.5;font-size:13px}
+.p2-push-help p,.p2-push-help ol {margin:6px 0 0}
+.p2-push-help ol {padding-left:18px}
+.p2-push-help li+li {margin-top:4px}
+.p2-push-help button {display:block;margin-top:10px}
+.p2 button.p2-primary:disabled {background:#e2e8f0;color:#42526b;opacity:1;cursor:not-allowed}
+.p2 .fd-type {display:inline-block;width:fit-content;border-radius:5px;padding:2px 6px;font-size:10px;font-weight:750;line-height:1.35;letter-spacing:.04em;text-transform:uppercase;white-space:nowrap}
+.fd-type.main {background:#e3edff;color:#194fb5}
+.fd-type.alt {background:#eee6ff;color:#6532b5}
+.fd-type.model {background:#ffefd5;color:#884504}
+.fd-finder {margin:12px 0;padding:15px;background:#f6f9ff;border:1px solid #dbe5f9;border-radius:12px}
+.fd-heading,.fd-target {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.fd-target {justify-content:space-between;font-size:16px;margin:10px 0}
+.fd-finder .p2-actions {margin-top:12px}
+.fd-finder .fd-open {background:#2057c5;color:white;padding:10px 12px;border-radius:8px;font-size:13px;font-weight:650}
+.fd-finder details {margin:14px 0 0;border-top:1px solid #dbe5f9;padding-top:8px}
+.fd-finder summary {cursor:pointer;font-size:13px;font-weight:600;color:#244e96;padding:5px 0}
+.fd-finder li {margin-bottom:6px}
+.fd-finder pre {max-height:220px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.fd-finder textarea {width:100%;min-height:80px}
+.fd-finder .fd-warning {background:#fff3dc;color:#864410;border-radius:8px;padding:8px 10px;margin:0 0 10px;font-size:13px}
+.fd-ladder {margin-top:10px;max-height:40vh;overflow:auto;background:white;border:1px solid var(--line);border-radius:8px}
+.fd-ladder>div {display:grid;grid-template-columns:.85fr .7fr 1.1fr 1.1fr;align-items:center;justify-items:center;font-size:13px;padding:7px 2px;border-top:1px solid var(--line)}
+.fd-ladder>div:first-child {position:sticky;top:0;background:#f5f7fb;border:0;color:#45526a}
+.fd-ladder .fd-current {background:#edf5ff}
+.fd-ladder a {text-align:center}
+.p2-capture>small {margin-bottom:10px}
+@media(max-width:500px){
+  .fd-finder {padding:11px}
+  .fd-ladder>div {font-size:12px}
+  .fd-finder .fd-open {width:100%;text-align:center}
+}

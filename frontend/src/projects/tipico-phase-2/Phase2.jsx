@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { phase, phaseUrl } from "./api.js";
+import { PlayerFinder } from "./PlayerFinder.jsx";
+import { playerUrl } from "./fanduel.js";
 import { Capture, Evidence, Settings, Share } from "./Settings.jsx";
 import { date, elapsed, odds, orderBy, precise, signed } from "./tools.js";
 import "./phase2.css";
@@ -9,9 +11,10 @@ const sorts = { changedAt: "Last update", firstAt: "First detected", start: "Gam
 const params = new URLSearchParams(location.search);
 const match = (r,q) => [r.game,r.player,r.side].join(" ").toLowerCase().includes(q.toLowerCase().trim());
 
-function Quote({ label, line, price, href, red }) {
+function Quote({ label, line, price, href, red, source }) {
   return <div className="p2-quote">
     <small>{href ? <a href={href} target="_blank" rel="noreferrer">{label} ↗</a> : label}</small>
+    {source && <b className={"fd-type " + source.toLowerCase()}>{source}</b>}
     <strong className={red ? "p2-red" : ""}>{line ?? "—"}</strong>
     <span>{odds(price)}</span>
   </div>;
@@ -25,15 +28,15 @@ function Card({ row: r, board, now, hide, open }) {
   return <article className="p2-result">
     <div className="p2-name">
       <div className="p2-tags">
-        <span>{r.model ? "Model · ALT" : r.kind === "alt" ? "FD ALT" : "Main"} · {r.side}</span>
+        <span>{r.model ? "Estimated ALT · Not posted" : r.kind === "alt" ? "FD ALT" : "Main"} · {r.side}</span>
         {recent && <b className={badge === "New" ? "p2-new" : "p2-updated"}>{badge}</b>}
       </div>
       <strong>{r.player}</strong><small>{r.game}</small>
       <small title={r.start && precise(r.start)}>Starts {date(r.start)}</small>
     </div>
     <div className="p2-prices">
-      <Quote label="FanDuel" line={r.fdLine} price={r.fdOdds} href={r.fdUrl} red={red}/>
-      <Quote label="Tipico" line={r.tpLine} price={r.tpOdds} href={r.tpUrl} red={red}/>
+      <Quote label="FanDuel" line={r.fdLine} price={r.fdOdds} href={r.model ? null : playerUrl(r) ?? r.fdUrl} source={r.fdGame && (r.model ? "Model" : r.kind === "alt" ? "ALT" : "Main")} red={red}/>
+      <Quote label="Tipico" line={r.tpLine} price={r.tpOdds} href={r.tpUrl} source={r.tpGame && "Main"} red={red}/>
       <div className="p2-quote"><small>{r.model ? "Est. fair" : "Fair FD"}</small>
         <strong>{odds(r.fair)}</strong><span>{r.model ? "Model" : "× 1.07"}</span></div>
       <div className="p2-quote"><small>{r.model ? "Est. EV" : "EV"}</small>
@@ -80,18 +83,18 @@ function Details({ row, board, close, uploaded }) {
   return <dialog ref={dialog} className="p2-dialog" onCancel={close}>
     <div className="p2-line"><h3>{row.player} · Player Points</h3><button onClick={close}>Close</button></div>
     <p>{row.game} · {date(row.start)}</p>
+    <PlayerFinder row={row} prices={data?.prices} />
     <div className="p2-actions">
-      {row.fdUrl && <a href={row.fdUrl} target="_blank" rel="noreferrer">FanDuel ↗</a>}
-      {row.tpUrl && <a href={row.tpUrl} target="_blank" rel="noreferrer">Tipico ↗</a>}
+      {row.tpUrl && <a href={row.tpUrl} target="_blank" rel="noreferrer">Tipico MAIN · {row.tpLine} ↗</a>}
       {row.kind && <Share board={board} row={row}/>}
     </div>
     {row.kind && <p>Detected {precise(row.firstAt)} · Last change {precise(row.changedAt)}</p>}
+    {row.kind && !row.model && (board.mobile ? <Capture row={row} done={uploaded}/> : <p>Open this result on a smartphone to attach an original screenshot or screen recording.</p>)}
     {row.fdGame && <h4>FanDuel main line · Earliest first</h4>}
     {error || data?.moves.map(m => <Move key={m.key} m={m}/>)}
     {data?.estimates.length > 0 && <><h4>Estimate checks · Adjusted prices</h4>
       {data.estimates.map((e,i) => <p key={i}>{date(e.predicted_at)} · {e.prediction.side} {e.prediction.fdLine} · Estimated {odds(e.prediction.fair)}
         {e.actual_fair ? " → Actual adjusted " + odds(e.actual_fair) + " · Error " + signed(e.prediction.fair-e.actual_fair,4) + " · " + date(e.resolved_at) : " · Awaiting ALT"}</p>)}</>}
-    {row.kind && !row.model && (board.mobile ? <Capture row={row} done={uploaded}/> : <p>Open this result on a smartphone to attach an original screenshot or screen recording.</p>)}
   </dialog>;
 }
 

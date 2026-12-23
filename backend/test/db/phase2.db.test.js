@@ -1,6 +1,8 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
+import { createHash } from "node:crypto";
+import { chunkBytes, maxMediaBytes } from "../../../shared/media.mjs";
 import { pool } from "../../src/common/db/pool.js";
 import { env } from "../../src/common/config/env.js";
 import { ensureLineSchema, ingestPage } from "../../src/common/lines/store.js";
@@ -46,7 +48,7 @@ before(async () => {
   await pool.query("ALTER TABLE match_website_infos ADD COLUMN IF NOT EXISTS timestamp timestamptz");
   await pool.query("TRUNCATE match_website_infos,line_games,line_odds,line_odds_history,line_mainline_history");
   await monitor.start();
-  await pool.query("TRUNCATE p2_games,p2_hidden,p2_results,p2_media,p2_estimates,p2_push");
+  await pool.query("TRUNCATE p2_games,p2_hidden,p2_results,p2_media_chunks,p2_media,p2_estimates,p2_push");
   const app=express().use(express.json({limit:"2mb"})).use((req,res,next) => {
     const name=req.get("x-test-user");
     if (name) req.user={name,isAdmin:name==="owner",pages:["fanduel-tipico-phase-2"]};
@@ -90,6 +92,9 @@ test("1,3,7,8: first seen, replacement of estimate with actual ALT, main unchang
   assert.equal(sent.at(-1).type,"alt");
   assert.equal(both.find(r=>r.kind==="main").ev,null);
   const h=await json("/history?game=fanduel&player=dylanharper");
+  assert.deepEqual(h.prices.map(p => [p.source,p.line,p.over,p.under]),
+    [["main",15.5,1.7,1.8],["alt",14.5,1.7,null]]);
+  assert.deepEqual((await json("/history?game=other&player=dylanharper")).prices,[]);
   assert.equal(h.estimates[0].actual_odds,1.7);
   assert.equal(h.estimates[0].prediction.model.method,"milestone-logit-v1");
 });
@@ -147,6 +152,60 @@ test("16-18: private phone originals only, byte for byte, no placement endpoint"
   assert.equal((await call("/place-bet",{})).status,404);
   assert.equal((await fetch(base+"/board")).status,403);
 });
+test("evidence: enforce 500 MiB, binary chunk offsets, retries, privacy and legacy files", async () => {
+  const row = (await feed())[0];
+  const meta = { key:row.key, changedAt:row.changedAt, confirmed:true, scene:"Game",
+    mime:"video/mp4", capturedAt:new Date(), size:maxMediaBytes };
+  const begin = async size => {
+    const res = await call("/media", { ...meta,size }, "first", true);
+    assert.equal(res.status,200);
+    return (await res.json()).id;
+  };
+  const raw = (id,offset,body,user="first") => fetch(base+"/media/"+id+"/chunk?offset="+offset,{
+    method:"POST", body, headers:{"x-test-user":user,"x-phase-2":"1","user-agent":"iPhone","content-type":"application/octet-stream"}
+  });
+  assert.equal(maxMediaBytes,524288000);
+  assert.equal((await call("/media",{...meta,size:maxMediaBytes+1},"first",true)).status,413);
+  const large = await begin(maxMediaBytes);
+  assert.equal((await raw(large,0,Buffer.alloc(chunkBytes+1))).status,413);
+  assert.equal((await raw(large,0,Buffer.alloc(chunkBytes))).status,200);
+  assert.equal((await call("/media/"+large)).status,404);
+
+  const bytes = Buffer.from("0000ftypmp42example");
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  const id = await begin(bytes.length);
+  const start = bytes.subarray(0,6);
+  assert.equal((await raw(id,0,start,"other")).status,404);
+  assert.equal((await raw(id,1,start)).status,409);
+  assert.equal((await raw(id,0,start)).status,200);
+  assert.equal((await raw(id,0,start)).status,200);
+  assert.equal((await raw(id,0,Buffer.from("wrong!"))).status,409);
+  assert.equal((await raw(id,6,bytes)).status,413);
+  const end = bytes.subarray(6);
+  for (const res of await Promise.all([raw(id,6,end),raw(id,6,end)])) {
+    assert.deepEqual(await res.json(),{offset:bytes.length,sha256:digest});
+  }
+  assert.equal((await pool.query("SELECT * FROM p2_media_chunks WHERE media_id=$1",[id])).rowCount,2);
+  const original = await call("/media/"+id);
+  assert.equal(Number(original.headers.get("content-length")),bytes.length);
+  assert.deepEqual(Buffer.from(await original.arrayBuffer()),bytes);
+  assert.equal((await call("/media/"+id,null,"other")).status,404);
+  assert.equal((await raw(id,6,Buffer.from("replacement"))).status,409);
+  const legacy = await begin(bytes.length);
+  await pool.query("UPDATE p2_media SET original=$1,sha256=$2 WHERE id=$3",[bytes,digest,legacy]);
+  assert.deepEqual(Buffer.from(await (await call("/media/"+legacy)).arrayBuffer()),bytes);
+  const partial = await begin(bytes.length);
+  await pool.query("UPDATE p2_media SET original=$1 WHERE id=$2",[start,partial]);
+  assert.equal((await (await raw(partial,6,end)).json()).sha256,digest);
+  assert.deepEqual(Buffer.from(await (await call("/media/"+partial)).arrayBuffer()),bytes);
+  const bad = await begin(8);
+  assert.equal((await raw(bad,0,Buffer.from("bad data"))).status,400);
+  assert.equal((await pool.query("SELECT 1 FROM p2_media_chunks WHERE media_id=$1",[bad])).rowCount,0);
+  await pool.query("UPDATE p2_media SET created_at=now()-interval '2 days' WHERE id=$1",[large]);
+  await begin(8);
+  assert.equal((await pool.query("SELECT 1 FROM p2_media_chunks WHERE media_id=$1",[large])).rowCount,0);
+});
+
 test("11: actual live marker stops both sides and alerts but preserves pre-match history",async () => {
   const old=(await json("/history?game=fanduel&player=dylanharper")).moves;
   const before=sent.length;
@@ -156,6 +215,7 @@ test("11: actual live marker stops both sides and alerts but preserves pre-match
   const board=await json("/board");
   assert.equal(board.rows.length,0);
   assert.equal(board.moves.length,0);
+  assert.deepEqual((await json("/history?game=fanduel&player=dylanharper")).prices,[]);
   assert.equal(sent.length,before);
   assert.deepEqual((await json("/history?game=fanduel&player=dylanharper")).moves,old);
   assert.equal((await json("/history"))[0].fdLine,16.5);

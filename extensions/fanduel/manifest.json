@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "FanDuel Sportsbook extension (Fanduel Comparing)",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Opens FanDuel's NBA pages and sends their odds to the Fanduel Comparing server.",
   "permissions": [
     "storage",
@@ -27,6 +27,15 @@
       ],
       "js": [
         "content.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://sportsbook.fanduel.com/basketball/nba/*"
+      ],
+      "js": [
+        "player-finder.js"
       ],
       "run_at": "document_idle"
     }

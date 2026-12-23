@@ -304,7 +304,7 @@ export async function getGame(book, gameId) {
 
 // A line is active when it was on the latest complete page of its game (one with the main-line market;
 // a page where the markets did not load does not count) and that page is at most 10 minutes old.
-const active = (o, g) => `${o}.gone_at IS NULL AND ${o}.last_seen_at > NOW() - INTERVAL '10 minutes'
+export const activeLineSql = (o, g) => `${o}.gone_at IS NULL AND ${o}.last_seen_at > NOW() - INTERVAL '10 minutes'
   AND ${o}.last_seen_at >= COALESCE(${g}.main_seen_at, ${g}.last_seen_at)`;
 
 export async function activeLines() {
@@ -313,7 +313,7 @@ export async function activeLines() {
     `SELECT o.book, o.game_id, o.player_key, o.player_name, o.market, o.side, o.line, o.source, o.odds,
             o.changed_at, o.last_seen_at, g.teams_key, g.game_name, g.start_time, g.page_url
      FROM line_odds o JOIN line_games g ON g.book = o.book AND g.game_id = o.game_id
-     WHERE ${active("o", "g")}`
+     WHERE ${activeLineSql("o", "g")}`
   );
   return rows;
 }
@@ -401,7 +401,7 @@ export async function bookStatus() {
             MAX(g.last_seen_at) AS last_page_at,
             (SELECT MAX(p.last_seen_at) FROM line_odds p WHERE p.book = g.book AND p.market = 'points' AND p.source = 'main') AS last_price_at,
             (SELECT COUNT(*)::int FROM line_odds o JOIN line_games g2 ON g2.book = o.book AND g2.game_id = o.game_id
-               WHERE o.book = g.book AND o.market = 'points' AND o.source = 'main' AND ${active("o", "g2")}) AS lines_now
+               WHERE o.book = g.book AND o.market = 'points' AND o.source = 'main' AND ${activeLineSql("o", "g2")}) AS lines_now
      FROM line_games g GROUP BY g.book`
   );
   return rows;

@@ -9,7 +9,8 @@ export default defineConfig({
   plugins: [react()],
   server: {
     host: '127.0.0.1', port: 5173, proxy,
-    fs: { allow: ['.', fileURLToPath(new URL('../shared/', import.meta.url))] }
+    fs: { allow: ['.', fileURLToPath(new URL('../shared/', import.meta.url)),
+      fileURLToPath(new URL('../extensions/fanduel/player-finder.js', import.meta.url))] }
   },
   preview: { proxy },
 });
