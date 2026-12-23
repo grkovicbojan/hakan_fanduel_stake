@@ -2,7 +2,9 @@
 import { pathToFileURL } from 'node:url';
 import { once } from 'node:events';
 import express from 'express';
-import { basicAuth, isLoopback, loginChecker, pageAccess } from './common/auth.js';
+import path from 'node:path';
+import { mountSessions } from './common/sessions.js';
+import { isLoopback, pageAccess } from './common/auth.js';
 import { accountRouter } from './common/accounts.js';
 import { loadConfig } from './common/config/portal.js';
 import { env } from './common/config/env.js';
@@ -32,13 +34,23 @@ export async function createApp({ config, db, fetchImpl, monitor, queue = new Ta
     if (accounts.includes(admin)) permitted.add(admin);
     return permitted;
   };
-  const phase2 = monitor ?? new Monitor((event, keys) => dispatch(event, keys, undefined, pushAccess));
+  const pushDevices = async devices => {
+    const accounts = await pushAccess([...new Set(devices.map(d => d.account))]);
+    const active = config.login ? (await db.query(
+      'SELECT id,account FROM portal_sessions WHERE id=ANY($1::uuid[]) AND expires_at>now()',
+      [devices.map(d => d.session_id).filter(Boolean)])).rows : [];
+    const sessions = new Map(active.map(s => [s.id, s.account]));
+    return new Set(devices.filter(d => accounts.has(d.account) &&
+      (!config.login || sessions.get(d.session_id) === d.account)).map(d => d.endpoint));
+  };
+  const phase2 = monitor ?? new Monitor((event, keys) => dispatch(event, keys, undefined, pushDevices));
   const betburger = await createBetBurger({ config, db, fetchImpl });
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 'loopback');
   if (config.mock) app.use('/mock', createMockRouter({ errorRate: config.mockErrorRate }));
-  if (config.login) app.use(basicAuth(loginChecker(config.login, users)));
+  app.use('/assets', express.static(path.join(config.frontendDist, 'assets')));
+  if (config.login) mountSessions(app, config, users);
   else app.use((req, res, next) => {
     req.user = { name: 'local', isAdmin: true, pages: ALL_PAGES };
     next();
@@ -62,7 +74,7 @@ export async function createApp({ config, db, fetchImpl, monitor, queue = new Ta
     logger.error('Request failed', { method: req.method, path: req.path, error: err.message });
     res.status(err.status ?? 500).json({ error: 'Request failed' });
   });
-  return { app, collectors: createCollectorApp(sportsbookIngest(queue)), queue, phase2, pushAccess, betburger,
+  return { app, collectors: createCollectorApp(sportsbookIngest(queue)), queue, phase2, pushAccess, pushDevices, betburger,
     store: betburger.store, poller: betburger.poller, clock: betburger.clock };
 }
 

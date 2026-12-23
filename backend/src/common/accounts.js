@@ -7,7 +7,7 @@ export function accountRouter({ users, config }) {
   // Who is logged in and which pages they may open (the pages use it to hide menu items).
   r.get('/me', (req, res) => {
     const u = req.user ?? { name: 'local', isAdmin: true, pages: PAGES.map(p => p.id) };
-    res.set('Cache-Control', 'private, no-store').json({ name: u.name, isAdmin: u.isAdmin, pages: u.isAdmin ? PAGES.map(p => p.id) : u.pages });
+    res.set('Cache-Control', 'private, no-store').json({ name: u.name, isAdmin: u.isAdmin, ...(req.session ? { sessionId: req.session.id } : {}), pages: u.isAdmin ? PAGES.map(p => p.id) : u.pages });
   });
 
   // Users and their pages. Admin only (enforced in auth.js pageAccess for every /api/admin path).
@@ -26,6 +26,11 @@ export function accountRouter({ users, config }) {
     const name = String(req.params.name).trim().toLowerCase();
     if (config.login?.user && name === config.login.user.toLowerCase()) throw new UserError('That name is the admin login from .env.');
     res.json(await users.save(name, { pages: req.body?.pages, password: req.body?.password }));
+  }));
+  r.post('/admin/users/:name/logout', adminRoute(async (req, res) => {
+    const ended = await users.endSessions(req.params.name);
+    users.notifyEnded(ended);
+    res.json({ count: ended.length });
   }));
   r.delete('/admin/users/:name', adminRoute(async (req, res) => {
     if (!(await users.remove(req.params.name))) return res.status(404).json({ error: 'No such user' });

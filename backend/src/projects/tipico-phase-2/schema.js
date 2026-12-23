@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS p2_config (key text PRIMARY KEY, value jsonb NOT NULL
 CREATE TABLE IF NOT EXISTS p2_push (
   endpoint text PRIMARY KEY, account text NOT NULL, subscription jsonb NOT NULL, categories text[] NOT NULL
 );
+ALTER TABLE p2_push ADD COLUMN IF NOT EXISTS session_id UUID;
 CREATE TABLE IF NOT EXISTS p2_media (
   id uuid PRIMARY KEY, account text NOT NULL, snapshot jsonb NOT NULL, captured_at timestamptz NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(), mime text NOT NULL, scene text NOT NULL,

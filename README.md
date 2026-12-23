@@ -17,6 +17,24 @@ password reset is required. With no grants the user sees an empty directory.
 **Extensions** (`/admin/extensions`) and Sportsbook settings are also admin-only.
 Previous FanDuel URLs redirect to their equivalents, preserving query strings.
 
+## Sign in and manage sessions
+
+Use the existing portal credentials at `/login`. The portal no longer accepts HTTP Basic
+credentials. The server stores session digests in PostgreSQL, sets an HttpOnly, SameSite=Lax
+cookie (Secure on HTTPS), and checks current project grants on every authenticated request.
+A session lasts seven days by default (`SESSION_HOURS=168`, maximum 720 hours).
+Use HTTPS for all non-local access. The extension intake continues to use its own credentials.
+
+- **Log out** ends the current browser session, including its other tabs.
+- Select your account in the header to open **Active sessions**. Log out another session
+  or select **Log out all devices**. Device names are approximate browser labels.
+- In **Users**, administrators can log out a user without changing their grants.
+  A password reset or account deletion also ends that user's sessions.
+- Phase 2 device alerts are tied to the session which enabled them. After signing in again,
+  use **Alerts & rules → Enable push** to resume them. Revoking a session also closes
+  its open event streams. Ordinary views recheck on focus and every 30 seconds.
+- With no configured login, the loopback-only development mode has no account sessions.
+
 ## Structure
 
 There is one Express backend and one React/Vite frontend, with matching project folders.

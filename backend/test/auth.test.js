@@ -5,39 +5,44 @@ import { join } from 'node:path';
 import { pool } from '../src/common/db/pool.js';
 import { Monitor } from '../src/projects/tipico-phase-2/monitor.js';
 import test from 'node:test';
-import { basicAuth, loginChecker, mayOpen, pageOf } from '../src/common/auth.js';
+import { loginChecker, mayOpen, pageOf } from '../src/common/auth.js';
+import { throttledLogin } from '../src/common/sessions.js';
 import { loadConfig } from '../src/common/config/portal.js';
 import { createApp } from '../src/server.js';
 import { Users, checkPassword, hashPassword } from '../src/common/users.js';
 import { testDb } from './db.js';
 
-async function call(mw, ip, password, user = 'any') {
-  const req = { ip, headers: password == null ? {} : { authorization: `Basic ${Buffer.from(`${user}:${password}`).toString('base64')}` } };
-  const res = { code: 200, headers: {}, set(k, v) { if (typeof k === 'string') this.headers[k] = v; return this; }, status(c) { this.code = c; return this; }, send() { return this; } };
-  let passed = false;
-  await mw(req, res, () => { passed = true; });
-  return passed ? req.user : res.code;
+const portalHeaders = { 'x-portal-request': '1', 'content-type': 'application/json' };
+async function login(base, name, password) {
+  const res = await fetch(base + '/api/login', {
+    method: 'POST', headers: portalHeaders, body: JSON.stringify({ name, password })
+  });
+  assert.equal(res.status, 200);
+  const cookie = res.headers.get('set-cookie');
+  assert.match(cookie, /HttpOnly/i);
+  assert.match(cookie, /SameSite=Lax/i);
+  return { cookie: cookie.split(';')[0], ...portalHeaders };
 }
 
-test('shared password (no admin name): any user name, ten wrong guesses lock the address out', async () => {
+test('shared password: login rate limit applies to a client for 15 minutes', async () => {
   let t = 0;
-  const mw = basicAuth(loginChecker({ user: '', password: 's3cret' }), () => t);
-  assert.equal(await call(mw, '1.1.1.1', null), 401);
-  assert.equal((await call(mw, '1.1.1.1', 's3cret')).isAdmin, true);
-  for (let i = 0; i < 10; i++) assert.equal(await call(mw, '1.1.1.1', 'guess'), 401);
-  assert.equal(await call(mw, '1.1.1.1', 's3cret'), 429);
-  assert.equal((await call(mw, '2.2.2.2', 's3cret')).isAdmin, true);
-  t = 16 * 60_000;
-  assert.equal((await call(mw, '1.1.1.1', 's3cret')).isAdmin, true);
+  const check = throttledLogin(loginChecker({ user: '', password:'s3cret' }), () => t);
+  assert.ok((await check('a','user','s3cret')).user.isAdmin);
+  for (let i=0;i<10;i++) assert.equal((await check('a','user','wrong')).user,null);
+  assert.equal((await check('a','user','s3cret')).retry,900);
+  assert.ok((await check('b','user','s3cret')).user.isAdmin);
+  t=16*60000;
+  assert.ok((await check('a','user','s3cret')).user.isAdmin);
 });
 
-test('admin login: user name and password must both match; other names go to the user list', async () => {
-  const users = { verify: async (n, p) => (n === 'hakan' && p === 'hakan-pass' ? { name: 'hakan', isAdmin: false, pages: ['betburger'] } : null) };
-  const mw = basicAuth(loginChecker({ user: 'boss', password: 's3cret' }, users));
-  assert.deepEqual(await call(mw, '1.1.1.1', 's3cret', 'boss'), { name: 'boss', isAdmin: true, pages: ['betburger', 'fanduel-sportsbook', 'fanduel-tipico', 'fanduel-tipico-phase-2'] });
-  assert.equal(await call(mw, '1.1.1.1', 's3cret', 'any'), 401);
-  assert.equal(await call(mw, '1.1.1.1', 'wrong', 'boss'), 401);
-  assert.deepEqual(await call(mw, '1.1.1.1', 'hakan-pass', 'hakan'), { name: 'hakan', isAdmin: false, pages: ['betburger'] });
+test('admin credentials and ordinary user credentials are distinguished', async () => {
+  const users = { verify: async (n, p) => n === 'hakan' && p === 'hakan-pass' ?
+    { name: 'hakan', isAdmin: false, pages: ['betburger'] } : null };
+  const check = loginChecker({ user:'boss', password:'s3cret' },users);
+  assert.ok((await check('boss','s3cret')).isAdmin);
+  assert.equal(await check('other','s3cret'), null);
+  assert.equal(await check('boss','wrong'),null);
+  assert.deepEqual(await check('hakan','hakan-pass'),{name:'hakan',isAdmin:false,pages:['betburger']});
 });
 
 test('login setting: admin user first, then the old shared password, else none', () => {
@@ -122,21 +127,20 @@ test('site: admin manages users, a user only reaches his pages, FanDuel data goe
   const server = app.listen(0);
   t.after(() => server.close());
   const base = `http://127.0.0.1:${server.address().port}`;
-  const as = (u, p) => ({ authorization: `Basic ${Buffer.from(`${u}:${p}`).toString('base64')}` });
-  const boss = as('boss', 'boss-pass-1');
-  const hakan = as('hakan', 'hakan-pass');
+  const boss = await login(base,'boss','boss-pass-1');
   const req = (path, headers, init = {}) => fetch(base + path, { redirect: 'manual', ...init, headers: { ...headers, ...init.headers } });
 
   assert.equal((await req('/api/me', {})).status, 401);
-  assert.deepEqual(await (await req('/api/me', boss)).json(), { name: 'boss', isAdmin: true, pages: ['betburger', 'fanduel-sportsbook', 'fanduel-tipico', 'fanduel-tipico-phase-2'] });
+  assert.deepEqual(await (await req('/api/me', boss)).json().then(({sessionId,...account}) => account), { name: 'boss', isAdmin: true, pages: ['betburger', 'fanduel-sportsbook', 'fanduel-tipico', 'fanduel-tipico-phase-2'] });
   const put = await req('/api/admin/users/hakan', boss, {
     method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pages: ['betburger', 'fanduel-sportsbook'], password: 'hakan-pass' }),
   });
   assert.equal(put.status, 200);
+  const hakan = await login(base, 'hakan', 'hakan-pass');
   const bad = await req('/api/admin/users/boss', boss, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pages: [] }) });
   assert.equal(bad.status, 400);
 
-  assert.deepEqual(await (await req('/api/me', hakan)).json(), { name: 'hakan', isAdmin: false, pages: ['betburger', 'fanduel-sportsbook'] });
+  assert.deepEqual(await (await req('/api/me', hakan)).json().then(({sessionId,...account}) => account), { name: 'hakan', isAdmin: false, pages: ['betburger', 'fanduel-sportsbook'] });
   assert.equal((await req('/api/status', hakan)).status, 200);
   assert.equal((await req('/api/admin/users', hakan)).status, 403);
   const dashboard = await (await req('/fanduel-api/dashboard?threshold=0', hakan)).json();
@@ -171,10 +175,11 @@ test('the four grants are independent for all 16 combinations, including existin
   await new Promise(r => server.once('listening', r));
   t.after(() => { server.closeAllConnections(); server.close(); });
   const url = 'http://127.0.0.1:' + server.address().port;
+  const owner = await login(url, 'owner', 'secret-admin');
+  let member;
   const call = (path, { admin = false, body, headers = {}, method } = {}) => fetch(url + path, {
     method: method || (body ? 'PUT' : 'GET'), redirect: 'manual',
-    headers: { authorization: 'Basic ' + Buffer.from(admin ? 'owner:secret-admin' : 'member:visible-demo').toString('base64'),
-      'content-type': 'application/json', ...headers }, body: body && JSON.stringify(body)
+    headers: { ...(admin ? owner : member), ...headers }, body: body && JSON.stringify(body)
   });
   const cases = [
     ['betburger', '/betburger', '/api/status'],
@@ -191,6 +196,7 @@ test('the four grants are independent for all 16 combinations, including existin
   const adminUsers = await (await call('/api/admin/users', { admin:true })).json();
   assert.deepEqual(adminUsers.pages.map(p => p.id), cases.map(c => c[0]));
   await change(['fanduel-tipico'], 'visible-demo');
+  member = await login(url, 'member', 'visible-demo');
   assert.equal((await call('/tipico-phase-2', {headers:{accept:'text/html'}})).headers.get('location'), '/');
   for (let mask=0;mask<16;mask++) {
     const pages = cases.filter((_, i) => mask & (1 << i)).map(c => c[0]);
@@ -228,4 +234,66 @@ test('the four grants are independent for all 16 combinations, including existin
   assert.equal((await call('/api/admin/users/member',{admin:true,method:'DELETE'})).status,200);
   assert.equal((await call('/api/me')).status,401);
   assert.deepEqual(await audience(),['owner']);
+});
+
+test('server sessions: no Basic fallback, protected writes, individual and global logout, revocation and expiry', async t => {
+  const db = await testDb(t);
+  const config = loadConfig({ MOCK_BETBURGER:'1', ADMIN_USER:'boss', ADMIN_PASSWORD:'test-admin' });
+  const { app, poller, pushDevices } = await portalFixture(t, config, db);
+  const server = app.listen(0,'127.0.0.1');
+  await new Promise(resolve=>server.once('listening',resolve));
+  t.after(()=>{server.closeAllConnections();server.close();poller.shutdown();});
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const send = (path,headers={},method='GET',body) => fetch(base+path,{headers,method,redirect:'manual',body:body&&JSON.stringify(body)});
+  const get = async (path,headers) => (await send(path,headers)).json();
+  const admin=await login(base,'boss','test-admin');
+  const update = (password) => send('/api/admin/users/demo',admin,'PUT',{password,pages:['fanduel-tipico-phase-2']});
+  assert.equal((await update('password1')).status,200);
+  const first=await login(base,'demo','password1'), second=await login(base,'demo','password1');
+  assert.notEqual(first.cookie,second.cookie);
+  assert.equal((await send('/api/me',{authorization:'Basic '+Buffer.from('demo:password1').toString('base64')})).status,401);
+  const redirect=await send('/tipico-phase-2?view=moves',{accept:'text/html'});
+  assert.equal(redirect.status,302);
+  assert.equal(redirect.headers.get('location'),'/login?next=%2Ftipico-phase-2%3Fview%3Dmoves');
+  assert.equal((await send('/api/login',{'content-type':'application/json'},'POST',{name:'demo',password:'password1'})).status,403);
+  assert.equal((await send('/api/login',portalHeaders,'POST',{name:'demo',password:'incorrect'})).status,401);
+  assert.equal((await send('/api/logout',{cookie:first.cookie},'POST')).status,403);
+  assert.equal((await send('/api/logout',{...first,'sec-fetch-site':'cross-site'},'POST')).status,403);
+  const sessions=await get('/api/sessions',first);
+  assert.equal(sessions.sessions.length,2);
+  assert.equal(sessions.sessions[0].current,true);
+  assert.ok(!JSON.stringify(sessions).includes('token_hash'));
+  const device={endpoint:'mock',account:'demo',session_id:sessions.sessions[0].id};
+  assert.ok((await pushDevices([device])).has('mock'));
+  const adminId=(await get('/api/me',admin)).sessionId;
+  await send('/api/sessions/'+adminId,first,'DELETE');
+  assert.equal((await send('/api/me',admin)).status,200);
+  await send('/api/sessions/'+sessions.sessions[1].id,first,'DELETE');
+  assert.equal((await send('/api/me',second)).status,401);
+  assert.equal((await send('/api/me',first)).status,200);
+  const stream = await send('/fanduel-api/lines/phase-2/events',first);
+  const reader = stream.body.getReader();
+  assert.equal((await reader.read()).done,false);
+  const out=await send('/api/logout',first,'POST');
+  assert.match(out.headers.get('set-cookie'),/Expires=Thu, 01 Jan 1970/i);
+  assert.equal((await reader.read()).done,true);
+  assert.equal((await send('/api/me',first)).status,401);
+  assert.equal((await pushDevices([device])).size,0);
+  const a=await login(base,'demo','password1'), b=await login(base,'demo','password1');
+  await send('/api/logout-all',a,'POST');
+  for (const h of [a,b]) assert.equal((await send('/api/me',h)).status,401);
+  const c=await login(base,'demo','password1');
+  assert.equal((await send('/api/admin/users/demo/logout',c,'POST')).status,403);
+  await send('/api/admin/users/demo/logout',admin,'POST');
+  assert.equal((await send('/api/me',c)).status,401);
+  const d=await login(base,'demo','password1');
+  await update('password2');
+  assert.equal((await send('/api/me',d)).status,401);
+  const e=await login(base,'demo','password2');
+  await db.query("UPDATE portal_sessions SET expires_at=now()-interval '1 second' WHERE account='demo'");
+  assert.equal((await send('/api/me',e)).status,401);
+  const secure=await send('/api/login',{...portalHeaders,'x-forwarded-proto':'https'},'POST',{name:'boss',password:'test-admin'});
+  assert.match(secure.headers.get('set-cookie'),/; Secure;/i);
+  config.login.password='new-admin-password';
+  assert.equal((await send('/api/me',admin)).status,401);
 });

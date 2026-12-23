@@ -119,7 +119,7 @@ test("13: real subscription store, mocked transport, category and account isolat
   const deliveries=[];
   const send=async (sub,payload)=>deliveries.push(JSON.parse(payload));
   const event=sent.find(e=>e.type==="movement");
-  const allow = async () => new Set(["first"]);
+  const allow = async () => new Set([subscription.endpoint]);
   await dispatch(event,monitor.keys,send,allow);
   await dispatch(event,monitor.keys,send,async () => new Set());
   await dispatch({...event,type:"new"},monitor.keys,send,allow);

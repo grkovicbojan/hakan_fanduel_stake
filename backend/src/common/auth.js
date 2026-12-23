@@ -1,18 +1,9 @@
-// HTTP Basic auth for the whole site, and which pages each login may open.
-//
-// Logins: the admin (ADMIN_USER + ADMIN_PASSWORD) sees everything and manages users; users from the
-// database see the pages the admin chose. Without ADMIN_USER, the older shared APP_PASSWORD (any user
-// name) still works and counts as admin. The server refuses to listen on a public address without a login.
-// Wrong guesses are limited per client address, so a short password can't simply be tried over and over.
 import crypto from 'node:crypto';
 import { BETBURGER, SPORTSBOOK, PHASE1, PHASE2, canAccess, pagePath, projects, sportsbookSettings } from '../../../shared/projects.mjs';
 import { ALL_PAGES } from './users.js';
 
 const digest = s => crypto.createHash('sha256').update(String(s)).digest();
 const same = (a, b) => crypto.timingSafeEqual(digest(a), digest(b));
-const MAX_FAILURES = 10;
-const WINDOW_MS = 15 * 60_000;
-
 /**
  * @param {{ user: string, password: string }} login  admin login from .env (user '' = any name)
  * @param {{ verify(name, password): Promise<object|null> }} [users]
@@ -27,48 +18,13 @@ export function loginChecker(login, users) {
   };
 }
 
-/** Sets req.user, or answers 401 (429 after too many wrong logins from one address). */
-export function basicAuth(check, now = () => Date.now()) {
-  const failures = new Map(); // ip -> { count, firstMs }
-
-  return async (req, res, next) => {
-    const t = now();
-    const ip = req.ip ?? 'unknown';
-    let f = failures.get(ip);
-    if (f && t - f.firstMs > WINDOW_MS) { failures.delete(ip); f = undefined; }
-    if (f && f.count >= MAX_FAILURES) {
-      res.set('Retry-After', String(Math.ceil((f.firstMs + WINDOW_MS - t) / 1000)));
-      return res.status(429).send('Too many wrong passwords. Try again later.');
-    }
-
-    const header = req.headers.authorization ?? '';
-    if (header.startsWith('Basic ')) {
-      const decoded = Buffer.from(header.slice(6), 'base64').toString('utf8');
-      const sep = decoded.indexOf(':');
-      let user = null;
-      try {
-        user = await check(sep < 0 ? '' : decoded.slice(0, sep), decoded.slice(sep + 1));
-      } catch (e) {
-        return next(e);
-      }
-      if (user) {
-        req.user = user;
-        return next();
-      }
-      if (failures.size > 10_000) failures.clear();
-      failures.set(ip, { count: (f?.count ?? 0) + 1, firstMs: f?.firstMs ?? t });
-    }
-    res.set('WWW-Authenticate', 'Basic realm="Odds Monitor", charset="UTF-8"').status(401).send('Login required');
-  };
-}
-
 const within = (path, prefix) => path === prefix || path.startsWith(prefix + '/');
 
 // Match the same paths as Express, including case and trailing slash variants.
 // Check the narrower Phase 2 API namespace before the Phase 1 prefix.
 export function pageOf(rawPath) {
   const path = pagePath(rawPath);
-  if (path === '/' || path === '/index.html' || path === '/api/me' || within(path, '/assets')) return 'any';
+  if (path === '/login' || path === '/' || path === '/index.html' || path === '/api/me' || within(path, '/assets')) return 'any';
   if (within(path, '/admin') || within(path, '/api/admin') || path === sportsbookSettings) return 'admin';
   if (within(path, '/api')) return BETBURGER;
   if (within(path, '/fanduel-api/ext') || within(path, '/fanduel-api/setting') ||
@@ -82,7 +38,7 @@ export function pageOf(rawPath) {
 
 export function mayOpen(user, page) {
   if (page === 'unknown') return false;
-  if (user.isAdmin || page === 'any') return true;
+  if (page === 'any' || user.isAdmin) return true;
   if (page === 'admin') return false;
   return canAccess(user, page);
 }

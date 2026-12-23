@@ -13,6 +13,18 @@ CREATE TABLE IF NOT EXISTS users (
   created_ms BIGINT NOT NULL,
   updated_ms BIGINT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS portal_sessions (
+  id UUID PRIMARY KEY,
+  token_hash TEXT NOT NULL UNIQUE,
+  account TEXT NOT NULL,
+  is_admin BOOLEAN NOT NULL,
+  agent TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS portal_sessions_account ON portal_sessions(account, is_admin);
+CREATE INDEX IF NOT EXISTS portal_sessions_expiry ON portal_sessions(expires_at);
 `;
 
 const SCHEMA_NAME = /^[a-z_][a-z0-9_]{0,62}$/;

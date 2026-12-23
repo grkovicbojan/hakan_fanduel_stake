@@ -5,19 +5,16 @@
 }
 .ws-header a {color:inherit; text-decoration:none}
 .ws-header svg {flex-shrink:0}
-.ws-brand, .ws-account, .ws-account a, .ws-person, .ws-switch summary, .ws-options a {
+.ws-brand, .ws-account, .ws-account a, .ws-switch summary, .ws-options a {
   display:flex; align-items:center; gap:8px; font-size:13px; font-weight:550;
 }
 .ws-header .ws-brand {font-weight:740;font-size:17px;letter-spacing:-.5px;gap:10px}
-.ws-brand span,.ws-person b {display:grid;place-items:center;flex-shrink:0}
+.ws-brand span {display:grid;place-items:center;flex-shrink:0}
 .ws-brand span {background:#204ed5;color:white;border-radius:10px;width:34px;height:34px}
 .ws-account {margin-left:auto;gap:6px;color:#475671}
 .ws-account a,.ws-header details.ws-switch>summary,.ws-options a {padding:9px 11px;border-radius:8px;cursor:pointer}
 .ws-account a:hover,.ws-options a:hover,.ws-header .ws-switch summary:hover {background:#f2f5fa}
 .ws-account a[aria-current],.ws-options a[aria-current] {background:#edf3ff;color:#1748ba}
-.ws-person {padding-left:18px;margin-left:7px;border-left:1px solid #dfe5ee}
-.ws-person b {width:29px;height:29px;background:#e7eefb;border-radius:50%;color:#2c518e}
-.ws-person span {max-width:130px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ws-header .ws-switch {position:relative;margin:0;padding-left:9px;border-left:1px solid #dfe5ee}
 .ws-switch>summary {list-style:none}
 .ws-switch>summary::-webkit-details-marker {display:none}
@@ -34,17 +31,14 @@
   .ws-header .ws-switch {order:3;flex-basis:100%;border:none;padding:0}
   .ws-header details.ws-switch>summary {width:fit-content;padding:6px 0}
   .ws-options {left:0;top:100%;min-width:min(280px,calc(100vw - 32px))}
-  .ws-person {padding-left:8px;margin-left:2px}
   .ws-account,.ws-account a {gap:4px}
   .ws-account a {padding:8px 6px}
-  .ws-person span {display:none}
 }
 @media(max-width:520px){
   .ws-header {position:relative}
   .ws-header .ws-brand {font-size:15px;gap:6px}
   .ws-brand span {width:28px;height:28px;border-radius:8px}
   .ws-account a {font-size:12px}
-  .ws-person {border:none;padding-left:0}
   .ws-subnav a,.ws-subnav button.tab {padding:7px 10px}
 }
 @media(max-width:430px){
@@ -55,5 +49,4 @@
 @media(max-width:360px){
   .ws-header {padding:10px}
   .ws-header .ws-brand {font-size:14px;gap:4px}
-  .ws-account:has(a) .ws-person {display:none}
 }

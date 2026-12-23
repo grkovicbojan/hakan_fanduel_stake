@@ -22,6 +22,8 @@ CREATE TABLE IF NOT EXISTS line_games (
   main_seen_at TIMESTAMPTZ,
   PRIMARY KEY (book, game_id)
 );
+ALTER TABLE line_games ADD COLUMN IF NOT EXISTS pending_sides text[];
+ALTER TABLE line_games ADD COLUMN IF NOT EXISTS pending_since timestamptz;
 CREATE TABLE IF NOT EXISTS line_odds (
   book TEXT NOT NULL,
   game_id TEXT NOT NULL,
@@ -105,25 +107,47 @@ export function ingestPage(page) {
 
 const keyOf = (r) => `${r.player_key ?? r.playerKey}|${r.market}|${r.side}|${r.line}|${r.source}`;
 
-async function ingestNow({ book, gameId, teamsKey, gameName, pageUrl, startTime = null, at, sections, rows, live = false }) {
+async function ingestNow({ book, gameId, teamsKey, gameName, pageUrl, startTime = null, at, sections, rows, live = false, confirmShrink = false }) {
   await ensureLineSchema();
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
     const prev = (
-      await client.query("SELECT last_seen_at, main_seen_at FROM line_games WHERE book = $1 AND game_id = $2 FOR UPDATE", [book, gameId])
+      await client.query("SELECT last_seen_at, main_seen_at, pending_sides, pending_since FROM line_games WHERE book = $1 AND game_id = $2 FOR UPDATE", [book, gameId])
     ).rows[0];
     if (prev && prev.last_seen_at >= at) {
       await client.query("ROLLBACK");
       return { skipped: "older than the last saved page" };
     }
     const hasMain = sections.includes("main");
+    if (book === "tipico" && confirmShrink && prev?.main_seen_at) {
+      // Compare players and sides, not thresholds: genuine line moves must
+      // still be applied immediately. A network retry is not a second scan.
+      const sides = [...new Set(rows.filter(r => r.market === "points" && r.source === "main")
+        .map(r => r.playerKey + ":" + r.side))].sort();
+      const previous = await client.query(
+        `SELECT count(DISTINCT (player_key,side))::int AS n FROM line_odds
+         WHERE book=$1 AND game_id=$2 AND source='main' AND market='points' AND gone_at IS NULL`, [book, gameId]);
+      if (sides.length < previous.rows[0].n) {
+        const age = at - prev.pending_since;
+        const same = prev.pending_since && age <= 12 * 60000 &&
+          JSON.stringify(prev.pending_sides) === JSON.stringify(sides);
+        if (!same || age < 60000 || !sides.length) {
+          if (!same) await client.query(
+            "UPDATE line_games SET pending_sides=$3,pending_since=$4 WHERE book=$1 AND game_id=$2",
+            [book, gameId, sides, at]);
+          await client.query("COMMIT");
+          return { skipped: "Fewer main prices; awaiting a second complete scan" };
+        }
+      }
+    }
     await client.query(
       `INSERT INTO line_games (book, game_id, teams_key, game_name, page_url, start_time, first_seen_at, last_seen_at, main_seen_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $7, CASE WHEN $8::boolean THEN $7::timestamptz END)
        ON CONFLICT (book, game_id) DO UPDATE SET
          teams_key = EXCLUDED.teams_key, game_name = EXCLUDED.game_name, page_url = EXCLUDED.page_url,
          start_time = COALESCE(EXCLUDED.start_time, line_games.start_time), last_seen_at = EXCLUDED.last_seen_at,
+         pending_sides = NULL, pending_since = NULL,
          main_seen_at = CASE WHEN $8::boolean THEN EXCLUDED.last_seen_at ELSE line_games.main_seen_at END`,
       [book, gameId, teamsKey, gameName, pageUrl, startTime, at, hasMain]
     );

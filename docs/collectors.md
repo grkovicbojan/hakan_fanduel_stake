@@ -108,6 +108,18 @@ excluded, but both posted prices are displayed regardless of the odds difference
     in parentheses. Diagnostic messages report counts in English. The Tipico page shows the latest recorded
     player price time separately from the latest page check when no prices are active.
 
+  - Tipico **1.7.0** looks for market controls even when every group starts closed.
+    It opens the player category despite preview prices, checks secondary groups,
+    expands relevant nested controls and retries additional rows. It scrolls to
+    the last rendered row, waits for the market structure to settle and keeps
+    player snapshots across mutually exclusive accordions. It excludes odds
+    buttons and never submits a selection. The game scan has a 25-second budget.
+    The popup and **Extensions → Show log** report opening counts, point players
+    before expansion and after parsing, saved prices and held snapshots.
+    An incomplete scan cannot advance the price timestamp or mark players gone.
+    For a smaller main roster, the server waits for another complete matching
+    player/side set 1–12 minutes later; immediate network retries do not count.
+    The previous snapshot still expires normally after ten minutes.
   - Tipico **1.6.0** uses a 30-second watchdog to repair missing alarms, a single active round with
     cancellation on Stop/Restart, and recovery after worker interruption, reconnect or ten minutes
     without a completed round. A page visit is bounded to 60 seconds and a failed visit gets one new
@@ -117,7 +129,7 @@ excluded, but both posted prices are displayed regardless of the odds difference
     server failure gets one retry after one second; authorization failures and 429 are not retried.
     The popup shows progress, last error-free round and last prices. The admin card separates lost
     heartbeats, stale rounds, missing sections, parse failures and received prices. The server's existing
-    latest-log field holds up to ten recent lines plus ten recent incidents (UTC), not an unlimited archive.
+    latest-log field holds at most 20 entries (UTC), including recent incidents.
     Recovery requires Chrome to be running and able to execute extension events. A running extension
     cannot guarantee that the bookmaker has posted player prices.
 

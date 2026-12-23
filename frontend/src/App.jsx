@@ -1,4 +1,5 @@
 import { lazy, Suspense } from 'react';
+import { Login } from './common/Session.jsx';
 import { Workspace } from './common/Workspace.jsx';
 import Projects from './common/Projects.jsx';
 import {
@@ -20,6 +21,7 @@ const screens = new Map([
 
 export default function App() {
   const path = pagePath(location.pathname);
+  if (path === '/login') return <Login />;
   const { project, Screen, adminOnly, layout } = screens.get(path) ?? screens.get('/');
   return <Workspace project={project} adminOnly={adminOnly}>
     {({ me, allowed }) => <main className={layout}>

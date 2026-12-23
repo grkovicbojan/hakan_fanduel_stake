@@ -13,6 +13,7 @@ export function loadConfig(env = process.env) {
   return {
     mock,
     mockErrorRate: Number.isFinite(Number(env.MOCK_ERROR_RATE)) && env.MOCK_ERROR_RATE !== undefined ? Number(env.MOCK_ERROR_RATE) : 0.004,
+    sessionHours: Math.max(1, Math.min(24 * 30, int(env.SESSION_HOURS, 24 * 7))),
     host: env.HOST || '127.0.0.1',
     port: int(env.PORT, 4100),
     // Site login: ADMIN_USER + ADMIN_PASSWORD when both are set; otherwise the older shared

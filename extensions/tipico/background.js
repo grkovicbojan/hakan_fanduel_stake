@@ -7,7 +7,7 @@ import { englishLogLine } from "./diagnostics.mjs";
 const ALARM = "tipico-round";
 const WATCH = "tipico-watch";
 const LOAD_TIMEOUT_MS = 30_000;
-const CONTENT_TIMEOUT_MS = 15_000;
+const CONTENT_TIMEOUT_MS = 25_000;
 const STUCK_ROUND_MS = 10 * 60_000;
 const roundMinutes = (state) => state.roundMinutes ?? 5;
 const HEARTBEAT_MS = 30_000;
@@ -72,7 +72,7 @@ const control = setupRemote({
     const r = state.lastRound;
     const last = r ? `Last round ${new Date(r.endedAt).toISOString()}: ${roundSummary(r)}` : "No round yet";
     // Keep recent failures visible on the server even after many successful rounds.
-    const lines = [...new Set([...(state.log ?? []).slice(0, 10), ...(state.incidents ?? [])])];
+    const lines = [...new Set([...(state.incidents ?? []).slice(0, 3), ...(state.log ?? []).slice(0, 20)])];
     return {
       running: Boolean(state.running),
       url: LIST_URL,
@@ -212,14 +212,14 @@ monitor();
 
 function roundSummary(r) {
   const detail = r.noSection == null ? "" :
-    ", " + r.noSection + " without player section, " + r.emptySection + " empty sections, " + r.unparsed + " unparsed pages";
+    ", " + r.noSection + " without player section, " + r.emptySection + " empty sections, " + r.unparsed + " unparsed pages, " + (r.held ?? 0) + " held snapshots";
   return r.pages + " of " + r.games + " games, " + r.prices + " prices, " + r.errors + " errors" + detail;
 }
 
 async function round(job, startedAt) {
   const { signal } = job;
   let lastPriceAt;
-  const summary = { startedAt, games: 0, pages: 0, prices: 0, errors: 0, noSection: 0, emptySection: 0, unparsed: 0 };
+  const summary = { startedAt, games: 0, pages: 0, prices: 0, errors: 0, noSection: 0, emptySection: 0, unparsed: 0, held: 0 };
   const update = (patch, message, incident) => serial(() => {
     signal.throwIfAborted();
     return save(patch, message, incident);
@@ -227,7 +227,7 @@ async function round(job, startedAt) {
   try {
     const list = await readWithRecovery(signal, LIST_URL, "list");
     await update({ stage: "Uploading NBA list" });
-    const { games, playerSections, roundMinutes: minutes } = await send("list", LIST_URL, list.html, signal);
+    const { games, playerSections, controls, roundMinutes: minutes } = await send("list", LIST_URL, list.html, signal);
     if (!Array.isArray(games)) throw new Error("Invalid game list response");
     summary.games = games.length;
     await serial(async () => {
@@ -241,12 +241,23 @@ async function round(job, startedAt) {
       const label = `${index + 1}/${games.length} ${game.name}`;
       try {
         await update({ stage: "Reading " + label });
-        const page = await readWithRecovery(signal, game.url, "game", playerSections);
+        const page = await readWithRecovery(signal, game.url, "game", playerSections, controls);
         await update({ stage: "Uploading " + label });
-        const answer = await send("game", game.url, page.html, signal);
+        const answer = await send("game", game.url, page.html, signal, page.scan);
         if (!Number.isInteger(answer.rows)) throw new Error("Invalid price response");
         summary.pages++;
         summary.prices += answer.rows;
+        if (page.scan) {
+          const stats = page.scan;
+          const note = "point players " + stats.initial + " → " + (answer.players ?? stats.final) +
+            ", opened " + stats.opened + ", more " + stats.more + ", saved prices " + answer.rows;
+          await update({}, label + ": " + note + (answer.skipped ? " · " + answer.skipped : ""), Boolean(answer.skipped));
+        }
+        if (answer.skipped) {
+          summary.held++;
+          if (!page.html) summary.noSection++;
+          continue;
+        }
         if (answer.rows) lastPriceAt = Date.now();
         if (!page.html) summary.noSection++;
         else if (!page.html.includes('data-testid="odds-row"')) summary.emptySection++;
@@ -269,19 +280,19 @@ async function round(job, startedAt) {
       current = null;
       const endedAt = Date.now();
       const patch = { busySince: null, stage: null, lastRound: { ...summary, endedAt } };
-      if (!summary.errors) patch.lastSuccessAt = endedAt;
+      if (!summary.errors && !summary.held) patch.lastSuccessAt = endedAt;
       if (lastPriceAt) patch.lastPriceAt = lastPriceAt;
       await save(patch, "Round done: " + roundSummary(summary));
     });
   }
 }
 
-function send(kind, url, html, signal) {
-  return postJson(API_BASE + "/lines/collect", { "x-collector-key": COLLECTOR_KEY }, { kind, url, html }, signal);
+function send(kind, url, html, signal, scan) {
+  return postJson(API_BASE + "/lines/collect", { "x-collector-key": COLLECTOR_KEY }, { kind, url, html, scan }, signal);
 }
 
 // Bound the entire visit, including a hung tabs.update or executeScript promise.
-async function readWithRecovery(signal, url, kind, playerSections) {
+async function readWithRecovery(signal, url, kind, playerSections, controls) {
   if (url !== LIST_URL && !url.startsWith(LIST_URL + "/event/")) throw new Error("Unexpected game address");
   for (let attempt = 0; ; attempt++) {
     signal.throwIfAborted();
@@ -299,7 +310,7 @@ async function readWithRecovery(signal, url, kind, playerSections) {
       const read = async () => {
         const tabId = await ensureTab(visitController.signal);
         visitController.signal.throwIfAborted();
-        return visit(visitController.signal, tabId, url, kind, playerSections);
+        return visit(visitController.signal, tabId, url, kind, playerSections, controls);
       };
       return await Promise.race([read(), deadline]);
     } catch (error) {
@@ -318,7 +329,7 @@ async function readWithRecovery(signal, url, kind, playerSections) {
 // Opens the address and waits until the tab shows it and its HTML is parsed. Chrome's "complete" signal is
 // not used: pages full of trackers and outside images can take very long to reach it.
 // Returns { html, note }: the note says why a game page gave nothing.
-async function visit(signal, tabId, url, kind, playerSections) {
+async function visit(signal, tabId, url, kind, playerSections, controls) {
   const expected = new URL(url).pathname;
   await chrome.tabs.update(tabId, { url });
   const until = Date.now() + LOAD_TIMEOUT_MS;
@@ -341,15 +352,15 @@ async function visit(signal, tabId, url, kind, playerSections) {
   const [{ result }] = await chrome.scripting.executeScript({
     target: { tabId },
     func: readPage,
-    args: [kind, CONTENT_TIMEOUT_MS, playerSections ?? "player", expected]
+    args: [kind, CONTENT_TIMEOUT_MS, playerSections ?? "player", expected, controls ?? {}]
   });
   signal.throwIfAborted();
   if (!result?.ok) throw Object.assign(new Error(result?.error ?? "Could not read the page"), { noService: result?.noService });
-  return { html: result.html, note: result.note ?? null };
+  return { html: result.html, scan: result.scan, note: result.note ?? null };
 }
 
 // Runs inside the Tipico page. Must not use anything from outside this function.
-async function readPage(kind, timeoutMs, playerSections, expected) {
+async function readPage(kind, timeoutMs, playerSections, expected, controls = {}) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const until = Date.now() + timeoutMs;
   const isExpected = () => location.pathname.replace(/\/$/, "") === expected;
@@ -365,81 +376,176 @@ async function readPage(kind, timeoutMs, playerSections, expected) {
     const html = ldJson();
     return html.includes("SportsEvent") ? { ok: true, html } : { ok: false, error: "no game list on the NBA page" };
   }
-  // Wait for the markets, then look for the player sections.
-  while (Date.now() < until && !document.querySelector('[data-testid="odds-row"]')) await sleep(500);
-  if (!document.querySelector('[data-testid="odds-row"]')) return { ok: false, error: "No markets loaded on the game page" };
-  await sleep(1000);
+  // The page may start with every accordion closed. Discover the controls
+  // before requiring an odds row, and never click an outcome or a bet slip.
   const HEADER = '[data-testid="market-grouping-category-header"]';
+  const ROW = '[data-testid="odds-row"]';
+  const GROUP = '[data-testid$="-collapsed"],[data-testid$="-expanded"]';
   const wanted = new RegExp(playerSections, "i");
-  const title = (group) => group.querySelector(HEADER)?.textContent.replace(/\s+/g, " ").trim() ?? "";
-  const groups = () =>
-    [...document.querySelectorAll('[data-testid$="-collapsed"], [data-testid$="-expanded"]')].filter((g) => g.querySelector(HEADER));
-  const players = () => groups().filter((g) => wanted.test(g.dataset.testid) || wanted.test(title(g)));
-
-  // An ordinary market can mount well before player prices. A stable group
-  // count is not a completion signal. Give late sections their own window.
-  const readyBy = Date.now() + 8000;
-  let triedTab = false;
+  const more = new RegExp("^(?:" + (controls.more || "show more|show all|view more|load more") + ")(?:\\s*\\(?\\d+\\)?)?$", "i");
+  const title = el => (el?.textContent?.trim() || el?.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
+  const safe = el => el && el.isConnected && !el.disabled && el.getAttribute("aria-disabled") !== "true" &&
+    !el.closest(ROW + ',[data-testid="market-column"],a[href],form,[data-testid*="betslip" i]') &&
+    !el.querySelector(ROW) && !el.hidden && el.getAttribute("aria-hidden") !== "true";
+  const groups = () => [...document.querySelectorAll(GROUP)].filter(g => g.querySelector(HEADER));
+  const playerGroup = g => wanted.test(g.dataset.testid) || wanted.test(title(g.querySelector(HEADER)));
+  const labels = g => [...g.querySelectorAll("span")].filter(s => !s.childElementCount)
+    .map(title).filter(text => /^[^()]{2,80} \((?![\d.,]+\))[^()]{2,60}\) .{2,100}$/.test(text));
+  const keyOf = g => g.dataset.testid.replace(/-(collapsed|expanded)$/, "");
+  const candidates = all => {
+    const matching = all.filter(g => playerGroup(g) || (g.querySelector(ROW) && labels(g).length));
+    return matching.filter(g => !matching.some(parent => parent !== g && parent.contains(g)));
+  };
+  const countPlayers = selected => new Set(selected.flatMap(g => labels(g))
+    .map(s => s.replace(controls.overUnder || "Over/Under", "Over/Under").replace(controls.points || "Points", "Points"))
+    .filter(s => /\) Over\/Under \d+(?:[.,]\d+)? Points$/i.test(s))
+    .map(s => s.split(" (")[0])).size;
   const opened = new Set();
-  while (Date.now() < readyBy) {
+  const pendingPlayers = new Set();
+  const attempts = new Map();
+  const snapshots = new Map();
+  const scan = { initial: 0, final: 0, opened: 0, more: 0, complete: false };
+  let first = true;
+  let triedTab = false;
+  let previous = "";
+  let changedAt = Date.now();
+  let playerChangedAt = changedAt;
+  let nextClick = 0;
+  let scrolled = false;
+  let foundMarkets = false;
+  const started = Date.now();
+
+  while (Date.now() < until) {
     if (!isExpected()) return { ok: false, error: "Game tab changed" };
-    const sections = players();
-    if (sections.length && sections.every((g) => g.querySelector('[data-testid="odds-row"]'))) break;
-    for (const group of sections) {
-      if (group.querySelector('[data-testid="odds-row"]') || !group.dataset.testid.endsWith("-collapsed")) continue;
-      if (!opened.has(group.dataset.testid)) {
-        opened.add(group.dataset.testid);
-        group.querySelector(HEADER)?.click();
+    const all = groups();
+    const selected = candidates(all);
+    const now = Date.now();
+    if (all.length || document.querySelector(ROW)) foundMarkets = true;
+    if (selected.length && first) {
+      scan.initial = countPlayers(selected);
+      first = false;
+    }
+    // Keep the best snapshot of each group even on single-open accordions.
+    // Take the most recent prices when the set of rows is unchanged.
+    const signature = [];
+    const indexes = new Map();
+    const groupIds = new Map();
+    for (const g of all) {
+      const base = keyOf(g);
+      const index = indexes.get(base) ?? 0;
+      indexes.set(base, index + 1);
+      groupIds.set(g, base + ":" + index);
+    }
+    for (const g of selected) {
+      const key = groupIds.get(g);
+      const rows = g.querySelectorAll(ROW).length;
+      const names = labels(g);
+      if (playerGroup(g) && !rows && !snapshots.has(key)) pendingPlayers.add(key);
+      if (rows) pendingPlayers.delete(key);
+      signature.push([key, rows, names]);
+      if (rows && rows >= (snapshots.get(key)?.rows ?? 0)) {
+        snapshots.set(key, { rows, node: g.cloneNode(true) });
       }
     }
-    if (!sections.length) {
-      groups().at(-1)?.scrollIntoView({ block: "end" });
-      window.scrollTo(0, document.documentElement.scrollHeight);
-      if (!triedTab && readyBy - Date.now() < 6000) {
-        const tab = [...document.querySelectorAll('[role="tab"], button')].find((el) => {
-          const text = el.textContent.trim();
-          return text.length < 40 && wanted.test(text);
-        });
-        if (tab) {
-          triedTab = true;
-          tab.click();
+    const structure = JSON.stringify([all.map(keyOf), signature]);
+    if (structure !== previous) {
+      previous = structure;
+      playerChangedAt = changedAt = now;
+      scrolled = false;
+    }
+    const busy = selected.some(g => g.matches('[aria-busy="true"]') ||
+      g.querySelector('[aria-busy="true"],[role="progressbar"],[data-testid*="skeleton" i]'));
+    const click = (el, moreButton = false, playerAction = true) => {
+      el.scrollIntoView({ block: "center" });
+      el.click();
+      if (moreButton) scan.more++; else scan.opened++;
+      nextClick = now + 650;
+      changedAt = now;
+      if (playerAction) playerChangedAt = now;
+      scrolled = false;
+    };
+
+    if (now >= nextClick) {
+      // Always open the player header, including when the collapsed group
+      // already holds one or more preview prices.
+      const ordered = [...all].sort((a,b) => Number(playerGroup(b)) - Number(playerGroup(a)));
+      const closed = ordered.find(g => g.dataset.testid.endsWith("-collapsed") &&
+        !opened.has(groupIds.get(g)) && safe(g.querySelector(HEADER)));
+      let pending;
+      for (const group of selected) {
+        const controlsInGroup = group.querySelectorAll('button,[role="button"],[aria-expanded="false"],[data-testid*="more" i]');
+        for (const el of controlsInGroup) {
+          if (!safe(el) || el.closest(HEADER) || el.closest('[data-testid*="selection" i], [data-testid*="outcome" i]') || el.getAttribute("aria-expanded") === "true") continue;
+          const label = title(el);
+          const id = el.dataset.testid || "";
+          const isMore = more.test(label) || /^(?:show|load|view)-(?:all|more)(?:-markets|-players)?$/i.test(id);
+          const nested = el.getAttribute("aria-expanded") === "false" &&
+            !el.querySelector('[data-testid="market-column"]') &&
+            (wanted.test(label) || /points|market|group|category|accordion/i.test(id + " " + label) ||
+              (controls.points && label.includes(controls.points)));
+          if (!isMore && !nested) continue;
+          const key = [groupIds.get(group), id, label, group.querySelectorAll(ROW).length].join("|");
+          pending = { el, key, isMore };
+          break;
         }
+        if (pending) break;
+      }
+      if (closed && playerGroup(closed)) {
+        opened.add(groupIds.get(closed));
+        click(closed.querySelector(HEADER));
+      } else if (pending) {
+        const { el, key, isMore } = pending;
+        const attempt = attempts.get(key) ?? { count: 0, at: 0 };
+        if (!busy && attempt.count < 2 && now - attempt.at >= 1400) {
+          attempts.set(key, { count: attempt.count + 1, at: now });
+          click(el, isMore);
+        } else if (!busy && attempt.count >= 2 && now - attempt.at >= 2400) {
+          break; // A stalled control is not a complete market.
+        }
+      } else if (!selected.length && !triedTab && now - started >= 1000) {
+        const tab = [...document.querySelectorAll('[role="tab"],button')].find(el =>
+          safe(el) && !el.closest(HEADER) && el.getAttribute("aria-selected") !== "true" &&
+          title(el).length < 40 && wanted.test(title(el)));
+        if (tab) { triedTab = true; click(tab); }
+        else if (closed) { opened.add(groupIds.get(closed)); click(closed.querySelector(HEADER)); }
+        else if (now - started >= 9000 && foundMarkets) break;
+      } else if (closed && !busy && (!selected.length || now - playerChangedAt >= (pendingPlayers.size ? 5000 : 2100))) {
+        // Check other market headers too; some events have different labels.
+        opened.add(groupIds.get(closed));
+        click(closed.querySelector(HEADER), false, false);
+      } else if (!closed && !busy && scrolled && now - changedAt >= 2300 &&
+                 ((snapshots.size && !pendingPlayers.size) || now - started >= 9000)) {
+        scan.complete = snapshots.size > 0 && !pendingPlayers.size && selected.every(g =>
+          g.querySelector(ROW) || g.dataset.testid.endsWith("-collapsed"));
+        break;
       }
     }
-    await sleep(500);
+
+    if (!scrolled && now >= nextClick) {
+      for (const g of selected) {
+        const last = [...g.querySelectorAll(ROW)].at(-1) ?? g;
+        last.scrollIntoView({ block: "end" });
+      }
+      if (!selected.length) {
+        all.at(-1)?.scrollIntoView({ block: "end" });
+        window.scrollTo(0, document.documentElement.scrollHeight);
+      }
+      scrolled = true;
+    }
+    await sleep(350);
   }
   if (!isExpected()) return { ok: false, error: "Game tab changed" };
-
-  // Other market groups sometimes use a different heading. Look for the
-  // player (team) format in their visible labels as well. The server still
-  // validates each market and price before storing it.
-  const candidates = groups().filter((group) => {
-    if (wanted.test(group.dataset.testid) || wanted.test(title(group))) return true;
-    if (!group.querySelector('[data-testid="odds-row"]')) return false;
-    return [...group.querySelectorAll("span")].some((span) =>
-      !span.childElementCount && /^[^()]{2,80} \((?![\d.,]+\))[^()]{2,60}\) .{2,80}$/.test(span.textContent.trim())
-    );
-  });
-  const found = candidates.filter((g, _, all) => !all.some((other) => other !== g && other.contains(g)));
-  if (!found.length) {
-    const sections = groups().length;
-    const tabs = document.querySelectorAll('[role="tab"]').length;
-    return {
-      ok: true,
-      html: "",
-      note: "No player markets detected in " + sections + " market groups. Found " + tabs + " tabs."
-    };
-  }
-  const html = found
-    .map((group) => {
-      const copy = group.cloneNode(true);
-      copy.querySelectorAll("svg, img").forEach((el) => el.remove());
-      copy.querySelectorAll("*").forEach((el) => {
-        el.removeAttribute("class");
-        el.removeAttribute("style");
-      });
-      return copy.outerHTML;
-    })
-    .join("");
-  return { ok: true, html, note: html.includes('data-testid="odds-row"') ? null : "Player section has no odds rows" };
+  if (!foundMarkets) return { ok: false, error: "No markets loaded on the game page" };
+  if (!snapshots.size && first) return { ok: true, html: "", scan, note: "No player markets detected" };
+  const captured = [...snapshots.values()].map(snapshot => snapshot.node);
+  scan.final = countPlayers(captured);
+  const html = captured.map(copy => {
+    copy.querySelectorAll("svg, img, script, iframe, input").forEach(el => el.remove());
+    copy.querySelectorAll("*").forEach(el => {
+      el.removeAttribute("class");
+      el.removeAttribute("style");
+    });
+    return copy.outerHTML;
+  }).join("");
+  return { ok: true, html, scan, note: scan.complete ? null : "Incomplete player market; previous prices retained" };
 }

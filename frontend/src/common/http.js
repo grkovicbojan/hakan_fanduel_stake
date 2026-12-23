@@ -3,9 +3,13 @@ export async function call(method, url, body, headers = {}) {
   const response = await fetch(url, {
     method,
     cache: 'no-store',
-    headers: body == null ? headers : { 'Content-Type': 'application/json', ...headers },
+    headers: { ...(method !== 'GET' && { 'X-Portal-Request': '1' }),
+      ...(body != null && { 'Content-Type': 'application/json' }), ...headers },
     body: body == null ? undefined : JSON.stringify(body),
   });
+  if (response.status === 401 && url !== '/api/login') {
+    window.dispatchEvent(new Event('session-ended'));
+  }
   if (response.status === 403 && url !== '/api/me') window.dispatchEvent(new Event('access-denied'));
   const data = await response.json().catch(() => null);
   if (!response.ok) throw new Error(data?.message || data?.error || `Request failed (HTTP ${response.status})`);

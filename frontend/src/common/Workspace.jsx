@@ -1,3 +1,4 @@
+import { DeviceMenu } from './Session.jsx';
 import { call } from './http.js';
 import { useEffect, useRef, useState } from 'react';
 import { adminExtensions, adminUsers, canAccess, pagePath, projectById, projects } from '../../../shared/projects.mjs';
@@ -57,9 +58,7 @@ function Header({ me, active, allowed, path }) {
         <a href={adminUsers} aria-current={path === adminUsers ? 'page' : undefined}><Icon name="users"/>Users</a>
         <a href={adminExtensions} aria-current={path === adminExtensions ? 'page' : undefined}><Icon name="extension"/>Extensions</a>
       </>}
-      <div className="ws-person" title={me.name + (me.isAdmin ? ' · Admin' : '')}>
-        <b>{me.name.slice(0,1).toUpperCase()}</b><span>{me.name}</span>
-      </div>
+      <DeviceMenu me={me}/>
     </div>
   </header>;
 }
@@ -72,6 +71,17 @@ export function Workspace({ project, adminOnly = false, children }) {
   const [error,setError] = useState(false);
   useEffect(() => {
     let seq = 0;
+    let current;
+    const ended = () => {
+      ++seq;
+      setMe(null);
+      location.replace('/login');
+    };
+    const storage = event => {
+      if (event.key === 'portal-logout' && event.newValue === current) ended();
+    };
+    window.addEventListener('session-ended', ended);
+    window.addEventListener('storage', storage);
     const check = async () => {
       const request = ++seq;
       try {
@@ -82,6 +92,11 @@ export function Workspace({ project, adminOnly = false, children }) {
           location.replace('/');
           return;
         }
+        if (current && current !== user.sessionId) {
+          location.reload();
+          return;
+        }
+        current = user.sessionId;
         setMe(user);
         setError(false);
       } catch {
@@ -92,7 +107,13 @@ export function Workspace({ project, adminOnly = false, children }) {
     const timer = setInterval(check, 30000);
     const events = ['focus', 'pageshow', 'access-denied'];
     events.forEach(name => window.addEventListener(name, check));
-    return () => { ++seq; clearInterval(timer); events.forEach(name => window.removeEventListener(name, check)); };
+    return () => {
+      ++seq;
+      clearInterval(timer);
+      events.forEach(name => window.removeEventListener(name, check));
+      window.removeEventListener('session-ended', ended);
+      window.removeEventListener('storage', storage);
+    };
   }, [adminOnly, project]);
   const active = projectById[project];
   useEffect(() => {

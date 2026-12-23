@@ -27,9 +27,17 @@ export function phase2Router(monitor, users) {
     const onAccess = (name, pages) => {
       if (name === req.account && !pages.includes(PHASE2)) res.end();
     };
+    const onEnd = id => {
+      if (id === req.session?.id) res.end();
+    };
+    const expiry = req.session && setTimeout(() => res.end(),
+      Math.min(2147483647, Math.max(0, req.session.expiresAt - Date.now())));
+    users.on("session-ended", onEnd);
     if (!req.admin) users.on("access", onAccess);
     res.on("close", () => {
       clearInterval(heartbeat);
+      clearTimeout(expiry);
+      users.off("session-ended", onEnd);
       monitor.changes.off("change", refresh);
       users.off("access", onAccess);
     });
@@ -85,14 +93,14 @@ export function phase2Router(monitor, users) {
     const { subscription, selected } = req.body;
     if (!validSubscription(subscription) || !Array.isArray(selected) || selected.length > 6 ||
       !selected.every(k => typeof k === "string" && Object.hasOwn(categories,k))) return res.sendStatus(400);
-    if (selected.length) await pool.query(`INSERT INTO p2_push VALUES ($1,$2,$3,$4)
-      ON CONFLICT(endpoint) DO UPDATE SET account=excluded.account,subscription=excluded.subscription,categories=excluded.categories`,
-      [subscription.endpoint,req.account,subscription,selected]);
+    if (selected.length) await pool.query(`INSERT INTO p2_push (endpoint,account,subscription,categories,session_id) VALUES ($1,$2,$3,$4,$5)
+      ON CONFLICT(endpoint) DO UPDATE SET account=excluded.account,subscription=excluded.subscription,categories=excluded.categories,session_id=excluded.session_id`,
+      [subscription.endpoint,req.account,subscription,selected,req.session?.id ?? null]);
     else await pool.query("DELETE FROM p2_push WHERE endpoint=$1 AND account=$2", [subscription.endpoint,req.account]);
     res.json({ selected });
   }));
   router.post("/push/status", route(async (req,res) => {
-    const result = await pool.query("SELECT categories FROM p2_push WHERE endpoint=$1 AND account=$2", [req.body.endpoint,req.account]);
+    const result = await pool.query("SELECT categories FROM p2_push WHERE endpoint=$1 AND account=$2 AND session_id IS NOT DISTINCT FROM $3", [req.body.endpoint,req.account,req.session?.id ?? null]);
     res.json({ selected: result.rows[0]?.categories ?? [] });
   }));
   router.post("/share", route(async (req,res) => {

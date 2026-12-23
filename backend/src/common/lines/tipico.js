@@ -11,6 +11,11 @@ import { decodeEntities, playerKey, teamsKey } from "./normalize.js";
 export const TIPICO_PLAYER_SECTIONS = [source.playerSection, "player"].join("|");
 /** Minutes between the extension's rounds (each round reloads the list and every game page once). */
 export const TIPICO_ROUND_MINUTES = 5;
+export const TIPICO_CONTROLS = {
+  more: "show more|show all|view more|load more|show all players|more|" + source.more,
+  overUnder: source.overUnder,
+  points: source.points
+};
 
 export function isTipicoUrl(url) {
   try {
@@ -142,5 +147,8 @@ export function parseTipicoPlayers(html) {
   for (const row of rows) {
     if (row.source === "main" && thresholds.get(row.playerKey).size > 1) row.source = "ambiguous";
   }
-  return { sections: [...sections], rows, teams: [...teams] };
+  // Preview and expanded sections can repeat the same quote. Treat them
+  // as one price while keeping different sources and thresholds separate.
+  const unique = new Map(rows.map(r => [[r.playerKey, r.market, r.side, r.line, r.source].join("|"), r]));
+  return { sections: [...sections], rows: [...unique.values()], teams: [...teams] };
 }

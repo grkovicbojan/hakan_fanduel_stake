@@ -166,6 +166,12 @@ test("/lines/collect: key required, game list saved, a game's player prices save
       `</div></div></div></div></div>`;
     const game = await (await post({ kind: "game", url: "https://sports.tipico.de/de/event/734096310", html })).json();
     assert.deepEqual([game.rows, game.inserted], [2, 2]);
+    const original = await store.getGame("tipico", "734096310");
+    const partial = await (await post({kind:"game",url:list.games[0].url,
+      html:html.replace("22.5","44.5"),scan:{complete:false}})).json();
+    assert.equal(partial.rows,0);
+    assert.match(partial.skipped,/Incomplete/);
+    assert.deepEqual(await store.getGame("tipico","734096310"),original);
     const latest = (await store.bookStatus()).find((b) => b.book === "tipico").last_price_at;
     assert.ok(latest);
     await post({ kind: "game", url: "https://sports.tipico.de/de/event/734096310", html: "" });
@@ -255,4 +261,27 @@ test("a closed optional market does not suppress valid main lines; a partial mai
   const alt = '<li><div aria-label="Al A - Alt Points" role="button" aria-expanded="false"></div></li>';
   assert.equal((await ingestFanduelScrape(url, main + alt)).inserted, 1);
   assert.equal(ingestFanduelScrape(url, main.replace('expanded="true"', 'expanded="false"') + alt), null);
+});
+
+test("Tipico holds a smaller roster, ignores retries, clears on recovery and confirms a real withdrawal", async () => {
+  const gameId = "tipico-confirm";
+  const save = (min, rows) => store.ingestPage({ ...game, gameId, book:"tipico", confirmShrink:true,
+    sections:["main"], at:at(min), rows });
+  const a = mainA(15.5,1.9,1.8);
+  const b = mainA(8.5,1.8,1.9).map(r=>({...r,playerKey:"bb",playerName:"Bo B"}));
+  const roster = async () => (await pool.query(
+    "SELECT player_key,line,last_seen_at FROM line_odds WHERE game_id=$1 AND gone_at IS NULL ORDER BY player_key,side",
+    [gameId])).rows;
+  await save(0,[...a,...b]);
+  const original=await roster();
+  assert.match((await save(0.2,a)).skipped,/Fewer/);
+  assert.match((await save(0.3,a)).skipped,/Fewer/);
+  assert.deepEqual(await roster(),original);
+  assert.equal((await save(1,[...mainA(16.5,1.9,1.8),...b])).mainlineChanges,1);
+  assert.equal((await roster())[0].line,16.5);
+  assert.match((await save(2,a)).skipped,/Fewer/);
+  assert.match((await save(3,b)).skipped,/Fewer/);
+  assert.equal((await roster()).length,4);
+  assert.equal((await save(4.5,b)).gone,2);
+  assert.deepEqual((await roster()).map(r=>r.player_key),["bb","bb"]);
 });

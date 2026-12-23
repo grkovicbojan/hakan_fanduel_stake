@@ -85,13 +85,13 @@ export async function dispatch(event, keys, sendPush = webpush.sendNotification.
   let permitted = new Set();
   if (rows.length) {
     try {
-      permitted = await checkAccess([...new Set(rows.map(r => r.account))]);
+      permitted = await checkAccess(rows);
     } catch {
       logger.warn("Phase 2 push skipped: could not verify access");
     }
   }
   for (const sub of rows) {
-    if (!permitted.has(sub.account)) continue;
+    if (!permitted.has(sub.endpoint)) continue;
     if (expired()) break;
     const ttl = Math.min(60, row.start ? Math.floor((+new Date(row.start) - Date.now()) / 1000) : 60);
     if (ttl < 1) break;

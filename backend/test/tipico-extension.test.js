@@ -39,7 +39,7 @@ async function worker(initial = {}, stored = {}) {
       onAlarm: { addListener: (f) => listeners.push(f) }
     },
     runtime: {
-      getManifest: () => ({ version: "1.6.0" }),
+      getManifest: () => ({ version: "1.7.0" }),
       onInstalled: { addListener() {} }, onStartup: { addListener() {} },
       onMessage: { addListener: (f) => { message = f; } }
     },
@@ -248,9 +248,12 @@ test("a missing player group is given a second chance after a stable first paint
   const w = await worker({ running: false });
   const path = "/de/alle/basketball/usa/nba/event/123";
   const t = w.env.Date.now();
+  const row = { scrollIntoView() {} };
   const section = {
     dataset: { testid: "player-expanded" },
-    querySelector: () => ({}),
+    querySelector: selector => selector.includes("odds-row") || selector.includes("category-header") ? row : null,
+    querySelectorAll: selector => selector.includes("odds-row") ? [row] : [],
+    contains: () => false, matches: () => false,
     cloneNode: () => ({ querySelectorAll: () => [], outerHTML: '<div data-testid="odds-row"></div>' })
   };
   w.env.location = { pathname: path };
@@ -260,7 +263,8 @@ test("a missing player group is given a second chance after a stable first paint
     querySelectorAll: q => q.includes("collapsed") && w.env.Date.now() - t >= 4500 ? [section] : []
   };
   const result = w.ctx.readPage("game", 15000, "player", path);
-  await w.tick(5000);
+  await w.tick(9000);
+  assert.ok((await result).scan.complete);
   assert.match((await result).html, /odds-row/);
 });
 
@@ -289,4 +293,56 @@ test("no service is a site error, not a reason to keep recreating tabs", async (
   assert.equal(w.calls.length, 0);
   assert.deepEqual(w.local.state.incidents.length, 1);
   assert.match(w.local.state.incidents[0], /No Service/);
+});
+
+test("a preview is expanded, nested and more controls are followed, and outcomes are never clicked", async () => {
+  const w = await worker({running:false});
+  const path = "/event/123";
+  const labels = [];
+  const rows = [];
+  const add = key => {
+    labels.push({ textContent: key + " (Team) Over/Under 10.5 Points" });
+    rows.push({ scrollIntoView() {} });
+  };
+  add("First Player");
+  let stage = 0;
+  const clicks = [];
+  const button = (text, action) => ({
+    textContent:text, dataset:{}, isConnected:true, hidden:false, getAttribute:attr => attr==="aria-expanded"?"false":null,
+    closest:()=>null, querySelector:()=>null, scrollIntoView() {},
+    click:()=>{ clicks.push(text); action(); }
+  });
+  const header=button("Player",()=>{section.dataset.testid="player-expanded";stage=1;});
+  const child=button("Points",()=>{stage=2;});
+  const more=button("Show more",()=>{stage=3;w.env.setTimeout(()=>add("Second Player"),1400);});
+  const outcome=button("Show more",()=>assert.fail("Clicked an outcome"));
+  outcome.closest=selector=>selector.includes("odds-row")?{}:null;
+  const section={
+    dataset:{testid:"player-collapsed"}, matches:()=>false, contains:()=>false,
+    querySelector:s=>s.includes("category-header")?header:s.includes("odds-row")?rows[0]:null,
+    querySelectorAll:s=>s==="span"?labels:s.includes("odds-row")?rows:[outcome,...(stage===1?[child]:stage===2?[more]:[])],
+    cloneNode:()=>({outerHTML:rows.map(()=>'<div data-testid="odds-row"></div>').join(""),
+      querySelectorAll:((snapshot)=>s=>s==="span"?snapshot:[])([...labels])})
+  };
+  w.env.location={pathname:path};
+  w.env.document={title:"Basketball",querySelectorAll:()=>[section]};
+  const pending=w.ctx.readPage("game",25000,"player",path);
+  await w.tick(11000);
+  const {scan}=await pending;
+  assert.deepEqual(clicks,["Player","Points","Show more"]);
+  assert.deepEqual([scan.initial,scan.final,scan.opened,scan.more,scan.complete],[1,2,2,1,true]);
+});
+
+test("held snapshots are reported separately and never counted as saved prices", async () => {
+  const w=await worker();
+  const normal=w.env.respond;
+  w.env.respond=(url,init)=>JSON.parse(init.body).kind==="game"
+    ? response({rows:0,players:1,skipped:"Incomplete page"}) : normal(url,init);
+  await w.alarm("tipico-round");
+  await w.tick(2000);
+  assert.equal(w.local.state.lastRound.held,1);
+  assert.equal(w.local.state.lastRound.prices,0);
+  assert.equal(w.local.state.lastPriceAt,undefined);
+  await w.alarm("remote-heartbeat");
+  assert.equal(tipicoHealth({...w.calls.at(-1),online:true},w.env.Date.now())[1],"Incomplete snapshots held");
 });

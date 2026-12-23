@@ -10,6 +10,7 @@ import {
   parseTipicoGameList,
   parseTipicoPlayers,
   TIPICO_PLAYER_SECTIONS,
+  TIPICO_CONTROLS,
   TIPICO_ROUND_MINUTES,
   tipicoGameId
 } from "./tipico.js";
@@ -45,7 +46,7 @@ export function createTipicoCollector() {
   router.post("/collect", async (req, res, next) => {
     try {
       if (!collectorKeyOk(req.get("x-collector-key"))) return res.status(401).json({ message: "Wrong or missing collector key." });
-      const { kind, url, html } = req.body ?? {};
+      const { kind, url, html, scan } = req.body ?? {};
       if (typeof url !== "string" || !isTipicoUrl(url) || typeof html !== "string") {
         return res.status(400).json({ message: "Send { kind, url, html } for a Tipico page." });
       }
@@ -59,6 +60,7 @@ export function createTipicoCollector() {
         return res.json({
           games: upcoming.map((g) => ({ url: g.url, name: g.gameName, startTime: g.startTime })),
           playerSections: TIPICO_PLAYER_SECTIONS,
+          controls: TIPICO_CONTROLS,
           roundMinutes: TIPICO_ROUND_MINUTES
         });
       }
@@ -66,6 +68,12 @@ export function createTipicoCollector() {
         const gameId = tipicoGameId(url);
         if (!gameId) return res.status(400).json({ message: "No game id in the address." });
         const parsed = parseTipicoPlayers(html);
+        const players = new Set(parsed.rows.filter(r => r.market === "points" && r.source === "main").map(r => r.playerKey)).size;
+        // Legacy clients send no scan metadata. A timed-out or stalled scan
+        // must never move main_seen_at, refresh old prices or mark rows gone.
+        if (scan && scan.complete !== true) {
+          return res.json({ rows: 0, players, skipped: "Incomplete page; previous snapshot retained" });
+        }
         const known = await getGame("tipico", gameId);
         if (!known && parsed.teams.length !== 2) return res.status(409).json({ message: "Unknown game: send the NBA list page first." });
         const result = await ingestPage({
@@ -76,10 +84,11 @@ export function createTipicoCollector() {
           pageUrl: url,
           startTime: known?.start_time ?? null,
           at,
+          confirmShrink: Boolean(scan),
           sections: parsed.sections,
           rows: parsed.rows
         });
-        return res.json({ rows: parsed.rows.length, ...result });
+        return res.json({ rows: result.skipped ? 0 : parsed.rows.length, players, ...result });
       }
       res.status(400).json({ message: 'kind must be "list" or "game".' });
     } catch (error) {

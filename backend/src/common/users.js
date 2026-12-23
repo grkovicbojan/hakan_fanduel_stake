@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 import { projects, PHASE2 } from '../../../shared/projects.mjs';
-import { all, one } from './db/portal.js';
+import { all, one, tx } from './db/portal.js';
 
 const scrypt = promisify(crypto.scrypt);
 
@@ -38,8 +38,6 @@ export class Users extends EventEmitter {
     super();
     this.setMaxListeners(0);
     this.db = db;
-    // Basic auth sends the password with every request; scrypt on each one would be slow.
-    this.recent = new Map(); // Cache password verification, never project grants.
   }
 
   async list() {
@@ -63,36 +61,46 @@ export class Users extends EventEmitter {
     }
     const hash = password ? await hashPassword(String(password)) : null;
     const now = Date.now();
-    await this.db.query(
-      `INSERT INTO users (name, password_hash, pages, created_ms, updated_ms) VALUES ($1, $2, $3, $4, $4)
-       ON CONFLICT (name) DO UPDATE SET pages = EXCLUDED.pages, updated_ms = EXCLUDED.updated_ms,
-         password_hash = COALESCE(EXCLUDED.password_hash, users.password_hash)`,
-      [name, hash, [...new Set(pages)], now],
-    );
-    this.recent.clear();
+    const ended = await tx(this.db, async client => {
+      await client.query(
+        `INSERT INTO users (name, password_hash, pages, created_ms, updated_ms) VALUES ($1, $2, $3, $4, $4)
+         ON CONFLICT (name) DO UPDATE SET pages = EXCLUDED.pages, updated_ms = EXCLUDED.updated_ms,
+           password_hash = COALESCE(EXCLUDED.password_hash, users.password_hash)`,
+        [name, hash, [...new Set(pages)], now],
+      );
+      return hash ? this.endSessions(name, client) : [];
+    });
+    this.notifyEnded(ended);
     this.emit('access', name, pages);
     return view(await one(this.db, 'SELECT * FROM users WHERE name = $1', [name]));
   }
 
+  async endSessions(name, db = this.db) {
+    return all(db, 'DELETE FROM portal_sessions WHERE account=$1 AND NOT is_admin RETURNING id', [name.toLowerCase()]);
+  }
+
+  notifyEnded(rows) {
+    for (const row of rows) this.emit('session-ended', row.id);
+  }
+
   async remove(rawName) {
-    const { rowCount } = await this.db.query('DELETE FROM users WHERE name = $1', [String(rawName || '').toLowerCase()]);
-    this.recent.clear();
-    this.emit('access', String(rawName || '').toLowerCase(), []);
+    const name = String(rawName || '').toLowerCase();
+    const { rowCount, ended } = await tx(this.db, async client => {
+      const { rowCount } = await client.query('DELETE FROM users WHERE name=$1', [name]);
+      return { rowCount, ended: await this.endSessions(name, client) };
+    });
+    this.notifyEnded(ended);
+    this.emit('access', name, []);
     return rowCount > 0;
   }
 
-  /** The user for these credentials, or null. */
   async verify(rawName, password) {
     const name = String(rawName || '').trim().toLowerCase();
-    const key = crypto.createHash('sha256').update(`${name}:${password}`).digest('hex');
-    const hit = this.recent.get(key);
-    const row = await one(this.db, 'SELECT name,password_hash,pages FROM users WHERE name = $1', [name]);
-    if (!row?.password_hash) return null;
-    if (!hit || hit.until <= Date.now() || hit.hash !== row.password_hash) {
-      if (!(await checkPassword(String(password), row.password_hash))) return null;
-      if (this.recent.size > 1000) this.recent.clear();
-      this.recent.set(key, { hash: row.password_hash, until: Date.now() + 60_000 });
-    }
-    return { name: row.name, isAdmin: false, pages: row.pages };
+    const row = await one(this.db, 'SELECT name,password_hash,pages FROM users WHERE name=$1', [name]);
+    if (!row?.password_hash || !(await checkPassword(String(password), row.password_hash))) return null;
+    const user = { name: row.name, isAdmin: false, pages: row.pages };
+    // Internal concurrency check only, never serialized into an API response.
+    Object.defineProperty(user, 'passwordHash', { value: row.password_hash });
+    return user;
   }
 }

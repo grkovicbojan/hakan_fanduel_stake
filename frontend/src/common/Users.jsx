@@ -42,6 +42,13 @@ export default function Users() {
       setSaving(false);
     }
   };
+  const signOut = async name => {
+    if (!window.confirm('Log out ' + name + ' on all devices?')) return;
+    try {
+      const { count } = await api.logOutUser(name);
+      setMsg(['info', count ? `Signed out ${name} on ${count} device(s).` : 'No active sessions.']);
+    } catch (error) { setMsg(['bad', error.message]); }
+  };
   const remove = async name => {
     if (!window.confirm(`Delete user ${name}?`)) return;
     try {
@@ -74,6 +81,7 @@ export default function Users() {
                 render: u => (
                   <>
                     <button disabled={saving} onClick={() => edit(u)}>Edit</button>
+                    <button disabled={saving} onClick={() => signOut(u.name)}>Log out</button>
                     <button disabled={saving} className="danger" onClick={() => remove(u.name)}>Delete</button>
                   </>
                 ) },
