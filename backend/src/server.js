@@ -24,9 +24,10 @@ import { TaskQueue } from './projects/sportsbook/orchestrator/taskQueue.js';
 import { createLinesRouter } from './projects/tipico-phase-1/router.js';
 import { phase2Router } from './projects/tipico-phase-2/router.js';
 import { Monitor } from './projects/tipico-phase-2/monitor.js';
+import { AccountBots } from './projects/tipico-phase-2/accountBots.js';
 import { dispatch } from './projects/tipico-phase-2/notify.js';
 
-export async function createApp({ config, db, fetchImpl, monitor, queue = new TaskQueue() }) {
+export async function createApp({ config, db, fetchImpl, telegramFetch, monitor, queue = new TaskQueue() }) {
   const users = new Users(db);
   const admin = config.login ? config.login.user || 'admin' : 'local';
   const pushAccess = async accounts => {
@@ -43,7 +44,8 @@ export async function createApp({ config, db, fetchImpl, monitor, queue = new Ta
     return new Set(devices.filter(d => accounts.has(d.account) &&
       (!config.login || sessions.get(d.session_id) === d.account)).map(d => d.endpoint));
   };
-  const phase2 = monitor ?? new Monitor((event, keys) => dispatch(event, keys, undefined, pushDevices));
+  const bots = new AccountBots(db, admin, config.telegramKeyFile, telegramFetch);
+  const phase2 = monitor ?? new Monitor((event, keys) => dispatch(event, keys, undefined, pushDevices, bots));
   const betburger = await createBetBurger({ config, db, fetchImpl });
   const app = express();
   app.disable('x-powered-by');
@@ -61,17 +63,17 @@ export async function createApp({ config, db, fetchImpl, monitor, queue = new Ta
     next();
   });
 
-  app.use('/api', express.json({ limit: '100kb' }), accountRouter({ users, config }), betburger.router);
+  app.use('/api', express.json({ limit: '100kb' }), accountRouter({ users, config, bots }), betburger.router);
   app.use('/fanduel-api', express.json({ limit: '2mb' }));
   app.use('/fanduel-api/ext', createExtensionRouter());
-  app.use('/fanduel-api/lines/phase-2', phase2Router(phase2, users));
+  app.use('/fanduel-api/lines/phase-2', phase2Router(phase2, users, bots));
   app.use('/fanduel-api/lines', createLinesRouter());
   app.use('/fanduel-api', sportsbookRouter());
   mountSite(app, config);
 
   app.use((err, req, res, next) => {
     if (res.headersSent) return next(err);
-    logger.error('Request failed', { method: req.method, path: req.path, error: err.message });
+    logger.error('Request failed', { method: req.method, path: req.path, error: err.type === 'entity.parse.failed' ? 'Invalid JSON' : err.message });
     res.status(err.status ?? 500).json({ error: 'Request failed' });
   });
   return { app, collectors: createCollectorApp(sportsbookIngest(queue)), queue, phase2, pushAccess, pushDevices, betburger,

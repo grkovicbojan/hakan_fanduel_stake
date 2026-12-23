@@ -1,3 +1,4 @@
+import { ConfirmationProvider } from './Confirmation.jsx';
 import { DeviceMenu } from './Session.jsx';
 import { call } from './http.js';
 import { useEffect, useRef, useState } from 'react';
@@ -123,8 +124,8 @@ export function Workspace({ project, adminOnly = false, children }) {
   if (!me) return <main className="ws-loading" role="status">{error ?
     <>Could not verify access. <button onClick={() => location.reload()}>Retry</button></> : 'Checking access…'}</main>;
   const allowed = projects.filter(p => canAccess(me, p.id));
-  return <>
+  return <ConfirmationProvider>
     <Header me={me} active={active} allowed={allowed} path={path}/>
     {children({ me, allowed })}
-  </>;
+  </ConfirmationProvider>;
 }

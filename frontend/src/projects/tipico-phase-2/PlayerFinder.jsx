@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { american, marketTarget, playerUrl } from "./fanduel.js";
 import { date, odds } from "./tools.js";
 import finder from "../../../../extensions/fanduel/player-finder.js?raw";
@@ -32,12 +32,19 @@ function FinderSetup() {
     </ol>
     <Copy text={finder} label="Copy Safari shortcut code" />
     <details><summary>Review finder code</summary><pre>{finder}</pre></details>
-    <p><strong>Desktop Chrome:</strong> FanDuel extension 1.4.0 or later runs the finder automatically on these links.</p>
+    <p><strong>Desktop Chrome:</strong> FanDuel extension 1.4.1 or later runs the finder automatically. Reload this page after updating the extension.</p>
     <p>The finder only opens market controls and scrolls. It never selects odds or places a bet. Wait for its temporary notice to disappear before capturing an original.</p>
   </details>;
 }
 
 export function PlayerFinder({ row, prices }) {
+  const [version, setVersion] = useState(() => document.documentElement.dataset.fdFinder);
+  useEffect(() => {
+    const check = () => setVersion(document.documentElement.dataset.fdFinder);
+    window.addEventListener("fd-finder-ready", check);
+    check();
+    return () => window.removeEventListener("fd-finder-ready", check);
+  }, []);
   const target = marketTarget(row);
   if (!target) return null;
   const href = playerUrl(row);
@@ -57,6 +64,7 @@ export function PlayerFinder({ row, prices }) {
       {target.price != null && <span>{priceText(target.price)}</span>}
     </div>
     {target.kind === "alt" && <small>Reference MAIN: {row.reference}. Look under the player's Alt Points heading, not a points milestone.</small>}
+    {target.kind === "main" && <small>Look for the Player Points section with Over and Under, not 5+ or 10+ Points.</small>}
     {row.tpGame && <small>Tipico MAIN · {side} {row.tpLine} @ {odds(row.tpOdds)}</small>}
     {prices && (!current || !hasSide || changed) &&
       <p className="fd-warning">{changed ? "The FanDuel price has changed." : "This selection is not in the latest pre-match prices."} Verify the live page before saving a file.</p>}
@@ -67,6 +75,8 @@ export function PlayerFinder({ row, prices }) {
       <Copy text={row.player} label="Copy player name" />
       {row.fdUrl && <a href={row.fdUrl} target="_blank" rel="noopener noreferrer">Game page ↗</a>}
     </div>
+    {href && <p className="small">{version ? "Chrome finder " + version + " detected in this browser." :
+      "Chrome finder 1.4.1+ not detected here. Use manual search or set up the helper below."}</p>}
     {href && <FinderSetup />}
     {prices?.length > 0 && <details className="fd-book">
       <summary>All FanDuel lines for {row.player} · {prices.length}</summary>

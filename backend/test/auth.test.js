@@ -297,3 +297,116 @@ test('server sessions: no Basic fallback, protected writes, individual and globa
   config.login.password='new-admin-password';
   assert.equal((await send('/api/me',admin)).status,401);
 });
+
+test('Telegram: admin-only per-account settings, private lookup, test delivery and access revocation', async t => {
+  const db = await testDb(t);
+  const dir = await mkdtemp(join(tmpdir(), 'portal-bots-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const config = loadConfig({ MOCK_BETBURGER: '1', ADMIN_USER: 'boss', ADMIN_PASSWORD: 'boss-pass-1' });
+  config.telegramKeyFile = join(dir, 'telegram.key');
+  const code = 'dd3311aaeef02233';
+  const token = '123456:' + 'a'.repeat(35);
+  const other = '76666:' + 'b'.repeat(35);
+  const calls = [];
+  let failing = false;
+  const telegramFetch = async (url, opts) => {
+    if (failing) throw Error('Request failed: ' + url);
+    assert.equal(opts.redirect, 'error');
+    if (url.endsWith('/getUpdates')) {
+      assert.equal(opts.body, undefined);
+      const message = (id, text, age = 0) => ({ message: { text, chat: { id }, date: Date.now()/1000 - age } });
+      return { ok: true, json: async () => ({ ok: true, result: [
+        message(100,'unrelated'), message(200,'/start ' + code, 700), message(-123,'/start ' + code)
+      ] }) };
+    }
+    calls.push({ url, chat: opts.body.get('chat_id'), text: opts.body.get('text') });
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+  t.mock.method(pool, 'query', async () => ({ rows: [], rowCount: 0 }));
+  const monitor = new Monitor(() => {});
+  monitor.ready = true;
+  monitor.keys = { publicKey: 'test' };
+  const { app, poller } = await createApp({ db, config, monitor, telegramFetch });
+  t.after(() => poller.shutdown?.());
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => server.close());
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const boss = await login(base, 'boss', 'boss-pass-1');
+  const users = new Users(db);
+  const pages = ['fanduel-tipico-phase-2'];
+  await users.save('member', { password: 'member-password', pages });
+  const member = await login(base, 'member', 'member-password');
+  const request = async (path, method = 'GET', body, expected = 200, headers = boss) => {
+    const res = await fetch(base + '/api/admin/telegram' + path, { headers, method, body: JSON.stringify(body) });
+    const text = await res.text();
+    assert.equal(text.includes(token) || text.includes(other) || text.includes('sealed_token'), false);
+    assert.equal(res.status, expected, text);
+    if (expected === 200) assert.match(res.headers.get('cache-control'), /no-store/);
+    return JSON.parse(text);
+  };
+  const settings = { token, chat: '-123', events: ['movement'], enabled: false };
+  assert.equal((await request('/member')).hasToken, false);
+  await request('/absent', 'PUT', settings, 400);
+  await request('/member', 'PUT', { ...settings, token: 'invalid/path' }, 400);
+  await request('/member', 'PUT', { ...settings, chat: '' }, 400);
+  await request('/member', 'PUT', { ...settings, events: ['restored'] }, 400);
+  await request('/member', 'PUT', { ...settings, token: '' }, 400);
+  for (const [path, method] of [['/member','GET'],['/member','PUT'],['/member','DELETE'],['/member/test','POST'],['/lookup','POST'],['','GET']]) {
+    await request(path, method, method === 'GET' ? undefined : settings, 403, member);
+  }
+  assert.deepEqual(await request('/lookup', 'POST', { token, code }), { chat: '-123' });
+  await request('/lookup', 'POST', { token, code: '0'.repeat(16) }, 400);
+  assert.equal((await request('/member', 'PUT', settings)).hasToken, true);
+  const stored = (await db.query('SELECT sealed_token FROM account_telegram')).rows[0];
+  assert.equal(stored.sealed_token.includes(token), false);
+  await request('/member/test', 'POST', {}, 400);
+  assert.equal(calls.length, 0);
+  await request('/member/test', 'POST', { confirmed: true, chat: '999' });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].chat, '-123');
+  assert.match(calls[0].text, /test message/);
+  failing = true;
+  await request('/member/test', 'POST', { confirmed: true }, 400);
+  failing = false;
+  await request('', 'PUT', { ...settings, token: other, chat: '222', enabled: true, events: ['alt'] });
+  await request('/test', 'POST', { confirmed: true });
+  assert.equal(calls[1].chat, '222');
+  assert.equal(calls[1].url, 'https://api.telegram.org/bot' + other + '/sendMessage');
+  const board = headers => fetch(base + '/fanduel-api/lines/phase-2/board', { headers }).then(r => r.json());
+  assert.ok((await board(boss)).destinations.includes('my bot'));
+  assert.deepEqual((await board(member)).destinations, []);
+  const { AccountBots } = await import('../src/projects/tipico-phase-2/accountBots.js');
+  const { dispatch } = await import('../src/projects/tipico-phase-2/notify.js');
+  const bots = new AccountBots(db, 'boss', config.telegramKeyFile, telegramFetch);
+  for (const channel of ['INTERNAL','PREMIUM']) {
+    const key = 'P2_' + channel + '_EVENTS';
+    const before = process.env[key];
+    process.env[key] = '';
+    t.after(() => { if (before == null) delete process.env[key]; else process.env[key] = before; });
+  }
+  const row = { game: 'A vs B', player: 'Player', fdLine: 11.5 };
+  const send = (fields = {}) => dispatch({ type: 'movement', at: new Date(), row, ...fields }, {}, undefined, undefined, bots);
+  await send();
+  assert.equal(calls.length, 2);
+  await request('/member', 'PUT', { ...settings, enabled: true, token: '', chat: '-555' });
+  await send({ account: 'member', type: 'restored' });
+  await send({ row: { ...row, model: true } });
+  await send({ row: { ...row, expires: Date.now() - 100 } });
+  await send({ type: 'new' });
+  assert.equal(calls.length, 2);
+  await send();
+  await send({ type: 'alt' });
+  assert.deepEqual(calls.slice(2).map(c => c.chat), ['-555', '222']);
+  assert.equal(calls[2].url, 'https://api.telegram.org/bot' + token + '/sendMessage');
+  await users.save('member', { pages: [] });
+  await send();
+  assert.equal((await request('/member')).eligible, false);
+  await request('/member/test', 'POST', { confirmed: true }, 400);
+  assert.equal(calls.length, 4);
+  await users.remove('member');
+  await users.save('member', { password: 'new-password', pages });
+  assert.equal((await request('/member')).hasToken, false);
+  assert.equal((await request('', 'DELETE')).hasToken, false);
+  assert.equal((await db.query('SELECT * FROM account_telegram')).rowCount, 0);
+});

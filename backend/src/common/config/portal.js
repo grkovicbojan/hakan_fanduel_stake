@@ -36,5 +36,6 @@ export function loadConfig(env = process.env) {
     },
     frontendDist: path.resolve(BACKEND_DIR, '..', 'frontend', 'dist'),
     extensionDist: path.join(BACKEND_DIR, 'data', 'extension-pack'),
+    telegramKeyFile: path.join(BACKEND_DIR, 'data', 'telegram.key'),
   };
 }

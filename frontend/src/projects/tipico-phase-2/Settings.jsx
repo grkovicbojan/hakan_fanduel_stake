@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useConfirmation } from "../../common/Confirmation.jsx";
 import { phase, phaseUrl } from "./api.js";
 import { maxMediaBytes, maxMediaMiB, telegramBytes } from "../../../../shared/media.mjs";
 import { sendOriginal } from "./upload.js";
@@ -144,21 +145,30 @@ export function Settings({ board, reload }) {
           finally { setConfirming(null); }
         }}/>Matching rules verified for both books (all users)</label> :
         <strong>{board.confirmed ? "Settlement confirmed" : "Waiting for administrator verification"}</strong>}
-      {board.admin && <p>Telegram destinations: {board.destinations.join(", ") || "Not configured"}. Automatic delivery uses separate server-side filters.</p>}
+      {board.admin && <p>Manual Telegram sharing: {board.destinations.join(", ") || "Not configured"}. Manage individual bots and automatic alerts in <a href="/admin/users">Users</a>.</p>}
     </div>
   </div>;
 }
 
 export function Share({ board, path, row }) {
+  const ask = useConfirmation();
+  const [sending, setSending] = useState(false);
   const [status,setStatus] = useState("");
   if (!board.destinations.length) return null;
   return <div className="p2-actions">{board.destinations.map(channel =>
-    <button key={channel} onClick={async () => {
-      if (!window.confirm("Send this " + (path ? "original file and quote" : "quote") + " to the " + channel + " Telegram group?")) return;
+    <button key={channel} disabled={sending} onClick={async () => {
+      if (!await ask({
+        icon: "send", title: path ? "Share original on Telegram?" : "Share quote on Telegram?",
+        action: path ? "Send original" : "Send quote",
+        message: <>Send {path ? "the original file and quote" : "the quote"} for <strong>{row.player}</strong> to <strong>{channel}</strong>?
+          {path && " Check the file for private information before sharing."}</>
+      })) return;
+      setSending(true);
       try {
-        await phase(path || "/share", { key: row?.key, changedAt: row?.changedAt, channel, confirmed: true });
+        await phase(path || "/share", { ...(!path && { key: row.key, changedAt: row.changedAt }), channel, confirmed: true });
         setStatus("Sent to " + channel);
       } catch (error) { setStatus(error.message); }
+      finally { setSending(false); }
     }}>Share · {channel}</button>)}{status}</div>;
 }
 
@@ -226,7 +236,7 @@ export function Evidence({ files, board }) {
     <p>Captured {precise(f.captured_at)} · Uploaded {date(f.created_at)} · {f.mime}</p>
     <small>SHA-256 · {f.sha256}</small>
     <a href={phaseUrl("/media/"+f.id)}>Download original</a>
-    {f.size <= telegramBytes ? <Share board={board} path={"/media/"+f.id+"/share"} /> :
+    {f.size <= telegramBytes ? <Share board={board} row={f.snapshot} path={"/media/"+f.id+"/share"} /> :
       board.destinations.length > 0 && <small>This original exceeds the Telegram bot's 50 MB file limit.</small>}
   </article>);
 }

@@ -518,3 +518,14 @@ button.website-pill[data-ok="false"] .status-dot,
   color: var(--muted);
   font-size: 13px;
 }
+
+/* Account-specific Telegram delivery */
+.bot-dialog {color:var(--text);border:1px solid var(--line);border-radius:16px;padding:20px;width:min(570px,95vw);max-height:90dvh;box-shadow:var(--shadow-lg);overflow-wrap:anywhere}
+.bot-dialog::backdrop {background:#10182866}
+.bot-dialog fieldset {border:0;min-width:0;padding:0;margin:0}
+.bot-dialog .grid {grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr))}
+.bot-dialog .grid input {width:100%}
+.bot-dialog code {user-select:all}
+.bot-dialog .bot-enable {display:block;font-weight:650;margin:16px 0 10px;padding-top:16px;border-top:1px solid var(--line)}
+.bot-options {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:9px;font-size:13px}
+.bot-dialog .banner {margin:12px 0 0}

@@ -87,7 +87,7 @@ async function appendChunk(client, account, id, offset, chunk) {
 
 // Only metadata and original bytes cross this boundary. No sportsbook credentials,
 // device control, or bet execution permissions belong to the evidence service.
-export function mountMedia(router, route) {
+export function mountMedia(router, route, share = telegram) {
   router.get("/media", route(async (req, res) => {
     const { rows } = await pool.query(`SELECT id,snapshot,captured_at,created_at,mime,scene,size,sha256 FROM p2_media
       WHERE account=$1 AND sha256 IS NOT NULL ORDER BY created_at DESC`, [req.account]);
@@ -149,7 +149,7 @@ export function mountMedia(router, route) {
     const parts = [];
     for await (const part of originalParts(pool,file)) parts.push(part);
     const caption = message({ row: file.snapshot, at: file.captured_at }).text;
-    await telegram(req.body.channel, file.scene + " · Smartphone\n" + caption, { ...file, original:Buffer.concat(parts), ext:formats[file.mime] });
+    await share(req.body.channel, file.scene + " · Smartphone\n" + caption, { ...file, original:Buffer.concat(parts), ext:formats[file.mime] });
     res.json({ sent: true });
   }));
 }

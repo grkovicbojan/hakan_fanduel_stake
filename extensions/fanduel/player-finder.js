@@ -22,8 +22,8 @@
     return message;
   }
 
-  async function locate() {
-    const url = new URL(location.href);
+  let generation = 0;
+  async function locate(url, id) {
     const path = url.pathname;
     const match = path.match(/^\/basketball\/nba\/[^/]+-(\d+)\/?$/i);
     const args = new URLSearchParams(url.hash.slice(1).split(":~:")[0]);
@@ -39,14 +39,22 @@
         !/^(over|under|both)$/.test(side) || !/^\d{1,3}(?:\.5)?$/.test(line)) return "Invalid player link.";
     const heading = kind === "main" ? "Player Points" : name + " - Alt Points";
     const label = kind.toUpperCase() + " · " + name + " · " + (side === "both" ? "" : side.toUpperCase() + " ") + line;
-    const deadline = Date.now() + (shortcut ? 7500 : 15000);
+    // Read the selection at document_start, before the site rewrites the URL.
+    // Wait for the page before looking for interactive market controls.
+    if (!shortcut && document.readyState === "loading") {
+      await new Promise(resolve => document.addEventListener("DOMContentLoaded", resolve, { once: true }));
+    }
+    const deadline = Date.now() + (shortcut ? 7500 : 22000);
+    let lastGroup = null;
+    let scans = 0;
     const lastClick = new WeakMap();
     let tabTried = false;
     let sectionSeen = false;
     let offered = null;
     let clicks = 0;
     while (Date.now() < deadline && clicks < 20) {
-      if (location.pathname !== path || (location.hash && location.hash.split(":~:")[0] !== url.hash.split(":~:")[0])) {
+      if (generation !== id || location.pathname !== path ||
+          (location.hash && location.hash.split(":~:")[0] !== url.hash.split(":~:")[0])) {
         return "Game or selection changed. Open the link again.";
       }
       const root = document.querySelector("main") || document;
@@ -70,7 +78,20 @@
       const head = [...root.querySelectorAll('[aria-expanded][aria-label]')].find(el =>
         clean(el.getAttribute("aria-label")) === clean(heading) && visible(el));
       const section = head?.closest('li,[data-testid="market"]');
-      if (!section) { await delay(250); continue; }
+      if (!section) {
+        // Some layouts mount later markets only when the list scrolls.
+        // Step past milestones without expanding them or touching their odds.
+        const groups = [...root.querySelectorAll('li [aria-expanded][aria-label]')].filter(visible);
+        const last = groups.at(-1);
+        if (last && last !== lastGroup && scans < 16 && groups.some(el =>
+            /^\d+\+ points$/.test(clean(el.getAttribute("aria-label"))))) {
+          lastGroup = last;
+          scans++;
+          last.scrollIntoView({ block: "center", inline: "nearest" });
+        }
+        await delay(250);
+        continue;
+      }
       sectionSeen = true;
       const closed = head.getAttribute("aria-expanded") === "false";
       if (!closed) {
@@ -93,7 +114,18 @@
           const target = hits[0];
           const price = clean(target.getAttribute("aria-label")).replace(/−/g, "-").match(/, ([+-]?\d+|even) odds$/)?.[1];
           const changed = price && args.get("price") && Number(price === "even" ? 100 : price) !== Number(args.get("price"));
+          const expected = target.getAttribute("aria-label");
           target.scrollIntoView({ block: "center", inline: "nearest" });
+          // A late layout shift (e.g. a promotion loading) can undo the first scroll.
+          if (!shortcut) {
+            await delay(450);
+            if (generation !== id || location.pathname !== path) return "Game or selection changed.";
+            if (!visible(target) || target.getAttribute("aria-label") !== expected) continue;
+            const rect = target.getBoundingClientRect();
+            if (rect.top < 90 || rect.bottom > window.innerHeight - 40) {
+              target.scrollIntoView({ block: "center", inline: "nearest" });
+            }
+          }
           return notice(label + (changed ? " · Price changed. Verify before capture." : " · Located"));
         }
       }
@@ -113,7 +145,10 @@
     return notice(label + (sectionSeen ? " · Exact line not found" : " · Market not found"));
   }
 
-  const run = () => locate().then(finish, () => finish("Could not locate this market."));
+  const run = () => locate(new URL(location.href), ++generation).then(finish, () => {
+    if (shortcut) finish("Could not locate this market.");
+    else if (document.body) notice("Could not locate this market. Check the player and line manually.");
+  });
   if (shortcut) run();
   else {
     if (location.hash.startsWith("#omfd=1&")) run();

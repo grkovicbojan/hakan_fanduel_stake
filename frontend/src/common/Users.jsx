@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import { useConfirmation } from './Confirmation.jsx';
 import { api } from './adminApi.js';
 import { Icon } from './Workspace.jsx';
+import TelegramDialog from './TelegramDialog.jsx';
 import DataTable from './DataTable.jsx';
 import { utc } from './format.js';
 
@@ -8,11 +10,13 @@ import { utc } from './format.js';
 const blank = { name: '', password: '', pages: [] };
 
 export default function Users() {
+  const ask = useConfirmation();
   const [data, setData] = useState(null);
   const [form, setForm] = useState(blank);
   const [editing, setEditing] = useState(false);
   const [msg, setMsg] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [bot, setBot] = useState(null);
   const editor = useRef(null);
 
   const load = () => api.users().then(setData).catch(e => setMsg(['bad', e.message]));
@@ -43,28 +47,41 @@ export default function Users() {
     }
   };
   const signOut = async name => {
-    if (!window.confirm('Log out ' + name + ' on all devices?')) return;
+    if (!await ask({
+      icon: 'logout', title: 'Log out this user?', action: 'Log out user',
+      message: <>End all active sessions for <strong>{name}</strong>? Their password and project access will stay the same.</>
+    })) return;
+    setSaving(true);
     try {
       const { count } = await api.logOutUser(name);
       setMsg(['info', count ? `Signed out ${name} on ${count} device(s).` : 'No active sessions.']);
     } catch (error) { setMsg(['bad', error.message]); }
+    finally { setSaving(false); }
   };
   const remove = async name => {
-    if (!window.confirm(`Delete user ${name}?`)) return;
+    if (!await ask({
+      icon: 'delete', title: 'Delete this user?', action: 'Delete user',
+      message: <>This will permanently delete <strong>{name}</strong>, end their sessions and remove their Telegram settings.</>
+    })) return;
+    setSaving(true);
     try {
       await api.deleteUser(name);
       setMsg(['info', `Deleted ${name}.`]);
       if (form.name === name) reset();
-      load();
+      await load();
     } catch (err) {
       setMsg(['bad', err.message]);
-    }
+    } finally { setSaving(false); }
   };
 
   const label = id => data?.pages.find(p => p.id === id)?.label ?? id;
   return (
     <>
-      <h1>Users</h1>
+      <div className="row between">
+        <h1>Users</h1>
+        <button onClick={() => setBot({})}>My Telegram</button>
+      </div>
+      {bot && <TelegramDialog account={bot.name} close={() => setBot(null)} />}
       <p>Manage project access for each account. Administrators have access to all four projects.</p>
       <div className="card">
         {!data ? <p className="muted">Loading…</p> : (
@@ -77,6 +94,8 @@ export default function Users() {
               { key: 'hasPassword', label: 'Password', text: u => (u.hasPassword ? 'set' : 'not set: cannot log in'),
                 render: u => (u.hasPassword ? 'set' : <span className="bad-text">not set: cannot log in</span>) },
               { key: 'updatedMs', label: 'Changed', text: u => utc(u.updatedMs) },
+              { key: 'telegram', label: 'Phase 2', sort: false, filter: false,
+                render: u => <button onClick={() => setBot(u)}>Telegram</button> },
               { key: 'actions', label: '', sort: false, filter: false, className: () => 'actions',
                 render: u => (
                   <>

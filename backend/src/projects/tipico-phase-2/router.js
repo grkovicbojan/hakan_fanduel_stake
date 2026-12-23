@@ -25,8 +25,9 @@ async function playerPoints(gameId, playerKey) {
   return rows;
 }
 
-export function phase2Router(monitor, users) {
+export function phase2Router(monitor, users, bots) {
   const router = express.Router();
+  const share = bots ? bots.share.bind(bots) : telegram;
   router.use((req, res, next) => {
     res.set("Cache-Control", "private, no-store");
     if (!canAccess(req.user, PHASE2) || req.get("sec-fetch-site") === "cross-site") return res.sendStatus(403);
@@ -75,7 +76,7 @@ export function phase2Router(monitor, users) {
     }));
     res.json({ rows, moves: recent.rows.map(movement).filter(r => !monitor.closed(r)), now: new Date(),
       confirmed: monitor.confirmed, admin: req.admin, mobile: mobile(req),
-      destinations: req.admin ? destinations() : [], categories, publicKey: monitor.keys.publicKey });
+      destinations: req.admin ? (bots ? await bots.channels() : destinations()) : [], categories, publicKey: monitor.keys.publicKey });
   }));
   router.get("/history", route(async (req,res) => {
     const { game, player } = req.query;
@@ -129,9 +130,9 @@ export function phase2Router(monitor, users) {
     const { rows: [row] } = await pool.query("SELECT data,changed_at FROM p2_results WHERE key=$1 AND active AND changed_at=$2",
       [req.body.key,req.body.changedAt]);
     if (!row || monitor.closed(row.data)) return res.sendStatus(409);
-    await telegram(req.body.channel, message({ row: row.data, at: row.changed_at }).text);
+    await share(req.body.channel, message({ row: row.data, at: row.changed_at }).text);
     res.json({ sent: true });
   }));
-  mountMedia(router, route);
+  mountMedia(router, route, share);
   return router;
 }

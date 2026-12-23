@@ -2,7 +2,7 @@ import express from 'express';
 import { PAGES, UserInputError } from './users.js';
 import { route, UserError } from './http.js';
 
-export function accountRouter({ users, config }) {
+export function accountRouter({ users, config, bots }) {
   const r = express.Router();
   // Who is logged in and which pages they may open (the pages use it to hide menu items).
   r.get('/me', (req, res) => {
@@ -35,6 +35,31 @@ export function accountRouter({ users, config }) {
   r.delete('/admin/users/:name', adminRoute(async (req, res) => {
     if (!(await users.remove(req.params.name))) return res.status(404).json({ error: 'No such user' });
     res.json({ ok: true });
+  }));
+
+  // The unnamed route is the administrator's own bot, not a shared fallback.
+  const botRoutes = ['/admin/telegram', '/admin/telegram/:name'];
+  r.use('/admin/telegram', (req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (!req.user?.isAdmin) return res.sendStatus(403);
+    next();
+  });
+  r.get(botRoutes, adminRoute(async (req, res) => {
+    res.json(await bots.settings(req.params.name));
+  }));
+  r.put(botRoutes, adminRoute(async (req, res) => {
+    res.json(await bots.save(req.params.name, req.body));
+  }));
+  r.delete(botRoutes, adminRoute(async (req, res) => {
+    res.json(await bots.remove(req.params.name));
+  }));
+  r.post('/admin/telegram/lookup', adminRoute(async (req, res) => {
+    res.json(await bots.findChat(req.body));
+  }));
+  r.post(botRoutes.map(path => path + '/test'), adminRoute(async (req, res) => {
+    if (req.body?.confirmed !== true) throw new UserError('Confirm the test message first.');
+    await bots.deliver(req.params.name, 'Odds Monitor · Tipico – FanDuel · Phase 2\nTelegram test message. No action required.');
+    res.json({ sent: true });
   }));
 
   return r;

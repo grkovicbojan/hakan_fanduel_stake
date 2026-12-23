@@ -37,7 +37,9 @@ export function playerUrl(row) {
   });
   const text = value => encodeURIComponent(value).replace(/-/g, "%2D");
   const hint = target.kind === "alt" ? text(target.title) :
-    text(target.player) + ",-" + text("O " + target.line);
-  url.hash = params.toString() + ":~:text=" + hint;
+    text(target.player) + ",-" + text((target.side === "under" ? "U " : "O ") + target.line);
+  // Avoid a competing text-fragment scroll when the extension is present.
+  const finder = typeof document !== "undefined" && document.documentElement.dataset.fdFinder;
+  url.hash = params.toString() + (finder ? "" : ":~:text=" + hint);
   return url.href;
 }

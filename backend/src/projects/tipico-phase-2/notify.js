@@ -54,6 +54,10 @@ export function message({ type, row: r, at }) {
 export async function telegram(channel, text, file, send = fetch) {
   const cfg = telegramConfig(channel);
   if (!cfg) throw Error("Telegram is not configured");
+  return sendTelegram(cfg, text, file, send);
+}
+
+export async function sendTelegram(cfg, text, file, send = fetch) {
   const data = new FormData();
   data.set("chat_id", cfg.chat);
   if (file) {
@@ -64,22 +68,44 @@ export async function telegram(channel, text, file, send = fetch) {
     data.set("disable_web_page_preview", "true");
   }
   const method = file ? "sendDocument" : "sendMessage";
-  const response = await send("https://api.telegram.org/bot" + cfg.token + "/" + method, {
-    method: "POST", body: data, signal: AbortSignal.timeout(file ? 60000 : 10000), redirect: "error"
-  });
-  if (!response.ok || !(await response.json()).ok) throw Error("Telegram delivery failed");
+  // A transport exception can contain the URL, which includes the bot token.
+  let status;
+  try {
+    const response = await send("https://api.telegram.org/bot" + cfg.token + "/" + method, {
+      method: "POST", body: data, signal: AbortSignal.timeout(file ? 60000 : 10000), redirect: "error"
+    });
+    status = response.status;
+    if (response.ok && (await response.json()).ok) return;
+  } catch { /* Never expose an upstream error or response body. */ }
+  const reason = {
+    400: "Check the chat ID and start the bot in Telegram first.",
+    401: "Check the bot token.", 404: "Check the bot token.",
+    403: "The bot cannot send to this chat. Check its permissions.",
+    429: "Too many requests. Try again later."
+  }[status] || "Check the bot and try again.";
+  throw Object.assign(new Error("Telegram delivery failed. " + reason), { statusCode: status });
 }
 
-export async function dispatch(event, keys, sendPush = webpush.sendNotification.bind(webpush), checkAccess = async () => new Set()) {
+export async function dispatch(event, keys, sendPush = webpush.sendNotification.bind(webpush), checkAccess = async () => new Set(), bots) {
   const { row, type, account } = event;
   const expired = () => (row.start && +new Date(row.start) <= Date.now()) || row.expires <= Date.now();
   if (expired()) return;
   const { title, body, text } = message(event);
   const deliveries = [];
   // Account-specific actions never go to a group.
-  if (!account && !row.model) for (const channel of destinations()) {
-    if (telegramConfig(channel).events.includes(type)) deliveries.push(telegram(channel, text));
+  if (!account && !row.model && type !== "restored") {
+    const seen = new Set();
+    for (const channel of destinations()) {
+      const cfg = telegramConfig(channel);
+      if (!cfg.events.includes(type)) continue;
+      seen.add(cfg.token + ":" + cfg.chat);
+      deliveries.push(sendTelegram(cfg, text));
+    }
+    if (bots) deliveries.push(bots.broadcast(type, text, seen, expired));
   }
+  // Start observing these promises before waiting for the push subscription query.
+  const telegramDone = Promise.allSettled(deliveries);
+  const pushes = [];
   const { rows } = await pool.query(
     "SELECT * FROM p2_push WHERE $1=ANY(categories) AND ($2::text IS NULL OR account=$2)", [type, account ?? null]);
   let permitted = new Set();
@@ -96,7 +122,7 @@ export async function dispatch(event, keys, sendPush = webpush.sendNotification.
     const ttl = Math.min(60, row.start ? Math.floor((+new Date(row.start) - Date.now()) / 1000) : 60);
     if (ttl < 1) break;
     const payload = JSON.stringify({ title, body, start: row.start, player: row.player, type });
-    deliveries.push(sendPush(sub.subscription, payload, {
+    pushes.push(sendPush(sub.subscription, payload, {
       vapidDetails: { ...keys, subject: process.env.P2_PUSH_SUBJECT || "https://sport.weienwong.online" },
       TTL: ttl, urgency: "high", timeout: 10000
     }).catch(async error => {
@@ -104,7 +130,8 @@ export async function dispatch(event, keys, sendPush = webpush.sendNotification.
       else throw error;
     }));
   }
-  for (const r of await Promise.allSettled(deliveries)) if (r.status === "rejected") {
+  const results = await Promise.all([telegramDone, Promise.allSettled(pushes)]);
+  for (const r of results.flat()) if (r.status === "rejected") {
     logger.warn("Phase 2 notification failed", { type, status: r.reason?.statusCode ?? "unavailable" });
   }
 }

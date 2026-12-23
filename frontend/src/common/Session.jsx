@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useConfirmation } from './Confirmation.jsx';
 import { call } from './http.js';
 import { adminExtensions, adminUsers, pagePath, projects, sportsbookAlerts, sportsbookSettings } from '../../../shared/projects.mjs';
 import './session.css';
@@ -62,6 +63,7 @@ function device(agent) {
 }
 
 export function DeviceMenu({ me }) {
+  const ask = useConfirmation();
   const dialog = useRef(null);
   const [devices, setDevices] = useState(null);
   const [error, setError] = useState('');
@@ -74,7 +76,11 @@ export function DeviceMenu({ me }) {
     catch (e) { setError(e.message); }
   }
   async function signOut(id) {
-    if (busy || (id === 'all' && !window.confirm('Log out of all devices, including this one?'))) return;
+    if (busy) return;
+    if (id === 'all' && !await ask({
+      icon: 'logout', title: 'Log out of all devices?', action: 'Log out everywhere',
+      message: 'This includes this device. Device notifications will stop until you sign in and enable them again.'
+    })) return;
     setBusy(true);
     setError('');
     try {

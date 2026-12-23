@@ -3,6 +3,12 @@
   if (globalThis[INIT_KEY]) return;
   globalThis[INIT_KEY] = true;
 
+  // Report only this browser's finder version, never collector credentials.
+  if (window.location.origin === "https://sport.weienwong.online" && window.location.pathname === "/tipico-phase-2") {
+    document.documentElement.dataset.fdFinder = chrome.runtime.getManifest().version;
+    window.dispatchEvent(new Event("fd-finder-ready"));
+  }
+
   const FAN_DUEL_HOST = "sportsbook.fanduel.com";
   const FAN_DUEL_EXPANDABLE_SELECTOR = "main ul li [aria-expanded]";
   const EXPAND_TIMEOUT_MS = 8000;

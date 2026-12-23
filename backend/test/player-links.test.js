@@ -78,3 +78,35 @@ test("the finder opens the tab, expands only the requested market and never clic
   assert.deepEqual(actions.filter(x=>x.startsWith("click")),["click Player Points","click Player Points","click Show more","click Show more"]);
   assert.equal(actions.at(-1),"scroll D'Angelo Russell, Under 15.5, -125 Odds");
 });
+
+test("Chrome captures the player before a page rewrite and scrolls past delayed milestones without clicking odds", async () => {
+  const manifest = JSON.parse(readFileSync(new URL("../../extensions/fanduel/manifest.json", import.meta.url)));
+  assert.equal(manifest.content_scripts.find(s => s.js.includes("player-finder.js")).run_at, "document_start");
+  const location = new URL(playerUrl(base));
+  let ready;
+  let scanned = false;
+  const done = Promise.withResolvers();
+  const element = label => ({
+    isConnected: true, closest: () => null, getAttribute: k => k === "aria-label" ? label : null,
+    getClientRects: () => [{}], click: () => assert.fail("May not click a price or milestone")
+  });
+  const earlier = { ...element("5+ Points"), scrollIntoView: () => { scanned = true; } };
+  let located = false;
+  const quote = { ...element(base.player + ", Under 15.5, -125 Odds"),
+    getBoundingClientRect: () => ({ top: 250, bottom: 290 }), scrollIntoView: () => { located = true; } };
+  const group = { querySelectorAll: () => [quote] };
+  const head = { ...element("Player Points"), closest: s => s.startsWith("li,") ? group : null };
+  const root = { querySelectorAll: s => s.startsWith("li ") ? [earlier] :
+    s.startsWith("[aria-expanded]") && scanned ? [head] : [] };
+  let now = 0;
+  const document = { readyState: "loading", addEventListener: (type, fn) => { ready = fn; },
+    querySelector: () => root, createElement: () => ({ setAttribute() {}, style: {}, remove() {} }),
+    body: { appendChild: el => done.resolve(el.textContent) } };
+  vm.runInNewContext(finder, { location, URL, URLSearchParams, document, window: { innerHeight: 800, addEventListener() {} },
+    Date: { now: () => now }, getComputedStyle: () => ({ visibility: "visible" }), setTimeout: (fn,ms) => { now += ms; fn(); } });
+  assert.equal(scanned, false);
+  location.hash = "";
+  ready();
+  assert.match(await done.promise, /MAIN.*UNDER 15.5.*Located/);
+  assert.ok(scanned && located);
+});

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useConfirmation } from '../../common/Confirmation.jsx';
 import { api } from './api.js';
 import DataTable from '../../common/DataTable.jsx';
 import { fairPrice } from '../../../../shared/pricing.mjs';
@@ -38,6 +39,7 @@ const CHECK_COLUMNS = [
 const numbers = s => String(s).split(/[\s,;]+/).filter(Boolean).map(Number);
 
 export default function SpotChecks() {
+  const ask = useConfirmation();
   const [form, setForm] = useState(blank());
   const [items, setItems] = useState([]);
   const [candidates, setCandidates] = useState(null);
@@ -76,10 +78,15 @@ export default function SpotChecks() {
     }
   };
 
-  const remove = async id => {
-    if (!window.confirm('Delete this spot check?')) return;
-    await api.deleteSpotCheck(id);
-    load();
+  const remove = async check => {
+    if (!await ask({
+      icon: 'delete', title: 'Delete this spot check?', action: 'Delete spot check',
+      message: <>The saved check for <strong>{check.event || utc(check.checked_ms)}</strong>{check.market && ' · ' + check.market} will be permanently removed.</>
+    })) return;
+    try {
+      await api.deleteSpotCheck(check.id);
+      await load();
+    } catch (e) { setMsg(e.message); }
   };
 
   return (
@@ -136,7 +143,7 @@ export default function SpotChecks() {
       <section className="card">
         <h2>Spot checks ({items.length})</h2>
         <DataTable rows={items} rowKey={c => c.id} empty="No spot checks yet." noun="spot checks" columns={[...CHECK_COLUMNS,
-          { key: 'delete', label: '', sort: false, filter: false, render: c => <button onClick={() => remove(c.id)}>Delete</button> }]} />
+          { key: 'delete', label: '', sort: false, filter: false, render: c => <button onClick={() => remove(c)}>Delete</button> }]} />
       </section>
     </>
   );

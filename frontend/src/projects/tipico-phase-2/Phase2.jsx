@@ -93,8 +93,9 @@ function Details({ row, board, close, uploaded }) {
     {row.fdGame && <h4>FanDuel main line · Earliest first</h4>}
     {error || data?.moves.map(m => <Move key={m.key} m={m}/>)}
     {data?.estimates.length > 0 && <><h4>Estimate checks · Adjusted prices</h4>
+      <small>Difference = estimate minus the later FanDuel ALT price × 1.07. Positive means the estimate was higher.</small>
       {data.estimates.map((e,i) => <p key={i}>{date(e.predicted_at)} · {e.prediction.side} {e.prediction.fdLine} · Estimated {odds(e.prediction.fair)}
-        {e.actual_fair ? " → Actual adjusted " + odds(e.actual_fair) + " · Error " + signed(e.prediction.fair-e.actual_fair,4) + " · " + date(e.resolved_at) : " · Awaiting ALT"}</p>)}</>}
+        {e.actual_fair ? " → Actual adjusted " + odds(e.actual_fair) + " · Difference " + signed(e.prediction.fair-e.actual_fair,4) + " · " + date(e.resolved_at) : " · Awaiting ALT"}</p>)}</>}
   </dialog>;
 }
 

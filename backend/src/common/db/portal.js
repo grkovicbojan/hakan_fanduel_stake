@@ -25,6 +25,17 @@ CREATE TABLE IF NOT EXISTS portal_sessions (
 );
 CREATE INDEX IF NOT EXISTS portal_sessions_account ON portal_sessions(account, is_admin);
 CREATE INDEX IF NOT EXISTS portal_sessions_expiry ON portal_sessions(expires_at);
+
+-- The administrator is configured separately, never a row in users.
+CREATE TABLE IF NOT EXISTS account_telegram (
+  user_name TEXT UNIQUE REFERENCES users(name) ON DELETE CASCADE,
+  admin_name TEXT UNIQUE,
+  CHECK (num_nonnulls(user_name, admin_name) = 1),
+  sealed_token BYTEA NOT NULL,
+  chat_id TEXT NOT NULL,
+  enabled BOOLEAN NOT NULL DEFAULT false,
+  events TEXT[] NOT NULL DEFAULT '{}'
+);
 `;
 
 const SCHEMA_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
