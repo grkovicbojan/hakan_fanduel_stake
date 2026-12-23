@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Budget } from '../src/budget.js';
-import { marketLabel } from '../src/entities.js';
-import { validateFeeds, DEFAULT_FEEDS } from '../src/feeds.js';
-import { normalizeArbs, normalizeValuebetsV2 } from '../src/normalize.js';
-import { analyseSpotCheck, validateSpotCheck } from '../src/spotcheck.js';
-import { stats, toMs } from '../src/util.js';
+import { Budget } from '../src/projects/betburger/budget.js';
+import { marketLabel } from '../src/projects/betburger/entities.js';
+import { validateFeeds, DEFAULT_FEEDS } from '../src/projects/betburger/feeds.js';
+import { normalizeArbs, normalizeValuebetsV2 } from '../src/projects/betburger/normalize.js';
+import { analyseSpotCheck, validateSpotCheck } from '../src/projects/betburger/spotcheck.js';
+import { stats, toMs } from '../src/projects/betburger/util.js';
 
 test('toMs reads seconds, milliseconds, numeric strings and ISO dates', () => {
   assert.equal(toMs(1_764_000_000), 1_764_000_000_000);

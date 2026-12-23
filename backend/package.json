@@ -1,5 +1,5 @@
 {
-  "name": "betburger-api-test-backend",
+  "name": "odds-monitor-backend",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -9,10 +9,15 @@
   "scripts": {
     "start": "node --env-file-if-exists=../.env src/server.js",
     "test": "node --env-file-if-exists=../.env --test test/*.test.js",
-    "update-entities": "node scripts/update-entities.mjs"
+    "update-entities": "node src/projects/betburger/update-entities.mjs",
+    "dev": "node --watch --env-file-if-exists=../.env src/server.js",
+    "migrate": "node --env-file-if-exists=../.env src/common/db/migrate.js",
+    "test:db": "node --env-file-if-exists=../.env --test --test-concurrency=1 test/db/*.test.js"
   },
   "dependencies": {
+    "cors": "^2.8.5",
     "express": "^5.1.0",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "web-push": "^3.6.7"
   }
 }

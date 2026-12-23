@@ -1,0 +1,36 @@
+import express from 'express';
+import { PAGES, UserInputError } from './users.js';
+import { route, UserError } from './http.js';
+
+export function accountRouter({ users, config }) {
+  const r = express.Router();
+  // Who is logged in and which pages they may open (the pages use it to hide menu items).
+  r.get('/me', (req, res) => {
+    const u = req.user ?? { name: 'local', isAdmin: true, pages: PAGES.map(p => p.id) };
+    res.set('Cache-Control', 'private, no-store').json({ name: u.name, isAdmin: u.isAdmin, pages: u.isAdmin ? PAGES.map(p => p.id) : u.pages });
+  });
+
+  // Users and their pages. Admin only (enforced in auth.js pageAccess for every /api/admin path).
+  const adminRoute = fn => route(async (req, res) => {
+    try {
+      await fn(req, res);
+    } catch (e) {
+      if (e instanceof UserInputError) throw new UserError(e.message);
+      throw e;
+    }
+  });
+  r.get('/admin/users', adminRoute(async (req, res) => {
+    res.set('Cache-Control', 'private, no-store').json({ pages: PAGES.map(({ id, label }) => ({ id, label })), users: await users.list() });
+  }));
+  r.put('/admin/users/:name', adminRoute(async (req, res) => {
+    const name = String(req.params.name).trim().toLowerCase();
+    if (config.login?.user && name === config.login.user.toLowerCase()) throw new UserError('That name is the admin login from .env.');
+    res.json(await users.save(name, { pages: req.body?.pages, password: req.body?.password }));
+  }));
+  r.delete('/admin/users/:name', adminRoute(async (req, res) => {
+    if (!(await users.remove(req.params.name))) return res.status(404).json({ error: 'No such user' });
+    res.json({ ok: true });
+  }));
+
+  return r;
+}

@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import zlib from 'node:zlib';
-import { all, one } from '../src/db.js';
-import { DEFAULT_FEEDS } from '../src/feeds.js';
-import { Poller } from '../src/poller.js';
-import { Store } from '../src/store.js';
+import { all, one } from '../src/common/db/portal.js';
+import { DEFAULT_FEEDS } from '../src/projects/betburger/feeds.js';
+import { Poller } from '../src/projects/betburger/poller.js';
+import { Store } from '../src/projects/betburger/store.js';
 import { testDb } from './db.js';
 
 const config = {

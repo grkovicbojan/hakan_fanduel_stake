@@ -1,7 +1,8 @@
 // Each test gets its own schema in the TEST database, dropped when the test ends,
 // so test files can run side by side and never touch the real data.
 import crypto from 'node:crypto';
-import { openDb } from '../src/db.js';
+import { ensureBetBurgerSchema } from '../src/projects/betburger/index.js';
+import { openDb } from '../src/common/db/portal.js';
 
 export async function testDb(t) {
   const url = process.env.TEST_DATABASE_URL;
@@ -14,5 +15,6 @@ export async function testDb(t) {
     await db.query(`DROP SCHEMA ${schema} CASCADE`);
     await db.end();
   });
+  await ensureBetBurgerSchema(db);
   return db;
 }

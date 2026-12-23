@@ -1,0 +1,17 @@
+// All four projects use the signed-in site origin. Secrets never enter the build.
+export async function call(method, url, body, headers = {}) {
+  const response = await fetch(url, {
+    method,
+    cache: 'no-store',
+    headers: body == null ? headers : { 'Content-Type': 'application/json', ...headers },
+    body: body == null ? undefined : JSON.stringify(body),
+  });
+  if (response.status === 403 && url !== '/api/me') window.dispatchEvent(new Event('access-denied'));
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.message || data?.error || `Request failed (HTTP ${response.status})`);
+  return data;
+}
+
+export const qs = params => new URLSearchParams(
+  Object.entries(params).filter(([, value]) => value !== undefined && value !== null && value !== '')
+).toString();

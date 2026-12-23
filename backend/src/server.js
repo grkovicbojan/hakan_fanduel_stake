@@ -1,125 +1,122 @@
-import { execFile } from 'node:child_process';
-import fs from 'node:fs';
-import http from 'node:http';
-import path from 'node:path';
+// One process, two network boundaries: authenticated website and extension intake.
 import { pathToFileURL } from 'node:url';
+import { once } from 'node:events';
 import express from 'express';
-import { apiRouter } from './api.js';
-import { basicAuth, isLoopback, loginChecker, pageAccess } from './auth.js';
-import { loadConfig } from './config.js';
-import { openDb } from './db.js';
-import { createMockRouter } from './mock.js';
-import { Poller } from './poller.js';
-import { Store } from './store.js';
-import { ALL_PAGES, Users } from './users.js';
+import { basicAuth, isLoopback, loginChecker, pageAccess } from './common/auth.js';
+import { accountRouter } from './common/accounts.js';
+import { loadConfig } from './common/config/portal.js';
+import { env } from './common/config/env.js';
+import { openDb } from './common/db/portal.js';
+import { pool } from './common/db/pool.js';
+import { logger } from './common/lib/logger.js';
+import { ensureLineSchema } from './common/lines/store.js';
+import { createCollectorApp } from './common/collectors/app.js';
+import { createExtensionRouter, ensureExtensionSchema } from './common/extensions/router.js';
+import { mountSite } from './common/site.js';
+import { ALL_PAGES, Users } from './common/users.js';
+import { createBetBurger } from './projects/betburger/index.js';
+import { createMockRouter } from './projects/betburger/mock.js';
+import { sportsbookRouter } from './projects/sportsbook/router.js';
+import { startScheduler, sportsbookIngest } from './projects/sportsbook/scheduler.js';
+import { TaskQueue } from './projects/sportsbook/orchestrator/taskQueue.js';
+import { createLinesRouter } from './projects/tipico-phase-1/router.js';
+import { phase2Router } from './projects/tipico-phase-2/router.js';
+import { Monitor } from './projects/tipico-phase-2/monitor.js';
+import { dispatch } from './projects/tipico-phase-2/notify.js';
 
-export async function createApp({ config, db, fetchImpl }) {
-  const store = new Store(db);
-  const poller = await new Poller({ store, config, fetchImpl }).init();
-  const clock = { ntpSynchronized: 'unknown', checkedAt: null };
+export async function createApp({ config, db, fetchImpl, monitor, queue = new TaskQueue() }) {
+  const users = new Users(db);
+  const admin = config.login ? config.login.user || 'admin' : 'local';
+  const pushAccess = async accounts => {
+    const permitted = new Set(await users.pushRecipients(accounts));
+    if (accounts.includes(admin)) permitted.add(admin);
+    return permitted;
+  };
+  const phase2 = monitor ?? new Monitor((event, keys) => dispatch(event, keys, undefined, pushAccess));
+  const betburger = await createBetBurger({ config, db, fetchImpl });
   const app = express();
   app.disable('x-powered-by');
-  // nginx on the same machine sets X-Forwarded-For; trust only it, so req.ip is the real client.
   app.set('trust proxy', 'loopback');
-
-  // The fake BetBurger API (mock mode only). Our own poller calls it.
   if (config.mock) app.use('/mock', createMockRouter({ errorRate: config.mockErrorRate }));
-
-  const users = new Users(db);
   if (config.login) app.use(basicAuth(loginChecker(config.login, users)));
-  // No login is only allowed on 127.0.0.1 (main() refuses otherwise): the local user is the admin.
-  else app.use((req, res, next) => { req.user = { name: 'local', isAdmin: true, pages: ALL_PAGES }; next(); });
+  else app.use((req, res, next) => {
+    req.user = { name: 'local', isAdmin: true, pages: ALL_PAGES };
+    next();
+  });
   app.use(pageAccess());
   app.use((req, res, next) => {
     res.set({ 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' });
     next();
   });
-  app.use('/fanduel-api', fanduelProxy(config.fanduelApiUrl));
-  app.use('/api', apiRouter({ db, store, poller, config, clock, users }));
 
-  // The old SportBet site (fanduel/). Its own server runs separately; this only serves its pages.
-  if (config.fanduelDist && fs.existsSync(path.join(config.fanduelDist, 'index.html'))) {
-    app.use('/fanduel', express.static(config.fanduelDist));
-    app.use('/fanduel', (req, res, next) => (req.method === 'GET' ? res.sendFile(path.join(config.fanduelDist, 'index.html')) : next()));
-  }
-
-  if (fs.existsSync(path.join(config.frontendDist, 'index.html'))) {
-    app.use(express.static(config.frontendDist));
-    app.use((req, res, next) => (req.method === 'GET' && !req.path.startsWith('/api') ? res.sendFile(path.join(config.frontendDist, 'index.html')) : next()));
-  } else {
-    app.get('/', (req, res) => res.type('text').send('Frontend not built yet. Run: npm run build'));
-  }
+  app.use('/api', express.json({ limit: '100kb' }), accountRouter({ users, config }), betburger.router);
+  app.use('/fanduel-api', express.json({ limit: '2mb' }));
+  app.use('/fanduel-api/ext', createExtensionRouter());
+  app.use('/fanduel-api/lines/phase-2', phase2Router(phase2, users));
+  app.use('/fanduel-api/lines', createLinesRouter());
+  app.use('/fanduel-api', sportsbookRouter());
+  mountSite(app, config);
 
   app.use((err, req, res, next) => {
-    store.log('error', `API error on ${req.method} ${req.path}: ${err.message}`);
-    res.status(500).json({ error: 'Internal error' });
+    if (res.headersSent) return next(err);
+    logger.error('Request failed', { method: req.method, path: req.path, error: err.message });
+    res.status(err.status ?? 500).json({ error: 'Request failed' });
   });
-  return { app, store, poller, clock };
+  return { app, collectors: createCollectorApp(sportsbookIngest(queue)), queue, phase2, pushAccess, betburger,
+    store: betburger.store, poller: betburger.poller, clock: betburger.clock };
 }
 
-// Passes a request on to the FanDuel project's server, without the login header.
-function fanduelProxy(base) {
-  return (req, res) => {
-    const target = new URL(req.url, base);
-    const headers = { ...req.headers, host: target.host, 'x-forwarded-for': req.ip ?? '' };
-    delete headers.authorization;
-    delete headers.cookie;
-    const upstream = http.request(target, { method: req.method, headers }, up => {
-      res.writeHead(up.statusCode ?? 502, up.headers);
-      up.pipe(res);
-    });
-    upstream.on('error', () => {
-      if (res.headersSent) res.end();
-      else res.status(502).json({ error: 'The FanDuel server is not reachable.' });
-    });
-    req.pipe(upstream);
-  };
-}
-
-// The test report needs to say whether the server clock was synchronised.
-function checkClock(clock, store) {
-  execFile('timedatectl', ['show', '-p', 'NTPSynchronized', '--value'], { timeout: 3000 }, (err, out) => {
-    clock.ntpSynchronized = err ? 'unknown' : out.trim();
-    clock.checkedAt = Date.now();
-    store.log(clock.ntpSynchronized === 'yes' ? 'info' : 'warn', `Server clock NTP-synchronised: ${clock.ntpSynchronized}`);
-  });
-}
-
-async function main() {
-  const config = loadConfig();
-  if (!isLoopback(config.host) && !config.login) {
-    console.error(`Refusing to listen on ${config.host} without a login. Set ADMIN_USER and ADMIN_PASSWORD in .env, or use HOST=127.0.0.1.`);
-    process.exit(1);
-  }
+export async function startServer(config = loadConfig()) {
+  if (!isLoopback(config.host) && !config.login) throw Error('Set ADMIN_USER and ADMIN_PASSWORD before listening publicly.');
   const db = await openDb(config.databaseUrl, config.dbSchema);
-  const { app, store, poller, clock } = await createApp({ config, db });
-  const server = app.listen(config.port, config.host, () => {
-    if (config.mock) {
-      const base = `http://127.0.0.1:${server.address().port}/mock`;
-      config.prematchUrl = `${base}/pr`;
-      config.liveUrl = `${base}/lv`;
-    }
-    const where = `http://${config.host}:${server.address().port}`;
-    store.log('info', `Server started at ${where}${config.mock ? ' in MOCK MODE (generated data)' : ''}`);
-    console.log(`BetBurger API test listening on ${where}${config.mock ? ' (MOCK MODE)' : ''}. Database schema: ${config.dbSchema}`);
-    poller.start();
-    checkClock(clock, store);
-    setInterval(() => checkClock(clock, store), 6 * 3_600_000).unref();
-  });
+  const { app, collectors, queue, phase2, betburger } = await createApp({ config, db });
+  const intake = collectors.listen(env.backendPort, env.backendHost);
+  await once(intake, 'listening');
+  const portal = app.listen(config.port, config.host);
+  await once(portal, 'listening');
+  betburger.start(portal.address().port);
+  console.log(`Odds Monitor: website on ${config.host}:${portal.address().port}, collectors on ${env.backendHost}:${intake.address().port}`);
 
-  const stop = async () => {
-    await poller.shutdown();
-    server.close();
-    await db.end();
-    process.exit(0);
+  // A temporary failure in one data source must not stop the other projects.
+  let stopping = false;
+  const retries = new Set();
+  const run = (name, task) => {
+    if (stopping) return;
+    task().catch(error => {
+      logger.error(name + ' unavailable; retrying', { error: error.message });
+      if (stopping) return;
+      const timer = setTimeout(() => { retries.delete(timer); run(name, task); }, 30000);
+      retries.add(timer);
+    });
   };
-  process.on('SIGINT', stop);
-  process.on('SIGTERM', stop);
+  run('Shared line tables', ensureLineSchema);
+  run('Extension status', ensureExtensionSchema);
+  run('Phase 2 monitor', () => phase2.start());
+  const stopWorkers = await startScheduler(queue, Math.max(1, env.cthreadCount));
+  const stop = async () => {
+    if (stopping) return;
+    stopping = true;
+    for (const timer of retries) clearTimeout(timer);
+    for (const server of [portal, intake]) {
+      server.close();
+      server.closeAllConnections();
+    }
+    await Promise.all([phase2.stop(), stopWorkers(), betburger.stop()]);
+    await Promise.all([pool.end(), db.end()]);
+  };
+  return { portal, intake, stop };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch(e => {
-    console.error(`Could not start: ${e.message}`);
+  startServer().then(({ stop }) => {
+    const shutdown = () => stop().then(() => process.exit(0), error => {
+      console.error('Shutdown failed:', error.message);
+      process.exit(1);
+    });
+    process.once('SIGINT', shutdown);
+    process.once('SIGTERM', shutdown);
+  }).catch(error => {
+    console.error('Could not start Odds Monitor:', error.message);
     process.exit(1);
   });
 }

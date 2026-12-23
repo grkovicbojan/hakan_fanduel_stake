@@ -1,9 +1,0 @@
-node_modules/
-dist/
-build/
-.env
-*.log
-coverage/
-backend/data/
-backend/logs/
-frontend/.vite/
