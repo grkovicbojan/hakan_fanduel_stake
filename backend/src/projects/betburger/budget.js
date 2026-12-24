@@ -34,8 +34,9 @@ export class Budget {
 
   waitMs(t, expectedResults) {
     this.prune(t);
+    if (!Number.isSafeInteger(expectedResults) || expectedResults < 0 || expectedResults > this.maxResultsPerMinute) return Infinity;
     let wait = 0;
-    if (this.requests.length >= this.maxRequestsPerHour) wait = Math.max(wait, this.requests[0] + HOUR - t);
+    if (this.requests.length >= this.maxRequestsPerHour) wait = Math.max(wait, this.requests[this.requests.length - this.maxRequestsPerHour] + HOUR - t);
     const last = this.requests[this.requests.length - 1];
     if (last !== undefined) wait = Math.max(wait, last + this.minGapMs() - t);
     let sum = this.results.reduce((s, r) => s + r.n, 0);

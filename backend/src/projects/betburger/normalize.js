@@ -32,7 +32,6 @@ export function normalizeArbs(body, mode) {
     if (!a || a.id == null) { invalid++; continue; }
     const id = String(a.id);
     if (seen.has(id)) { duplicates++; continue; }
-    seen.add(id);
     const legIds = [a.bet1_id, a.bet2_id, a.bet3_id].filter(v => v != null && v !== '').map(String);
     const legBets = legIds.map(bid => bets.get(bid));
     const percent = num(a.percent);
@@ -48,6 +47,11 @@ export function normalizeArbs(body, mode) {
       eventName: b.bookmaker_event_name ?? b.event_name ?? null,
       link: b.bookmaker_event_direct_link || b.direct_link || null,
     }));
+    if (new Set(legIds).size !== legIds.length || legs.some(l => !(l.odds > 1) || !Number.isInteger(l.bookmakerId) || l.bookmakerId < 1)) {
+      invalid++;
+      continue;
+    }
+    seen.add(id);
     const reference = legs.find(l => l.bookmakerId === PINNACLE_ID) ?? legs[1];
     const target = legs.find(l => l !== reference) ?? legs[0];
     const nonPinnacle = legs.filter(l => l.bookmakerId !== PINNACLE_ID).map(l => l.betId);
@@ -114,7 +118,8 @@ export function normalizeValuebetsV2(body, mode) {
     const odds = num(v?.odds);
     const fair = num(v?.reference_bk_margin_stripped_koef);
     const percent = num(v?.percent);
-    if (!id || odds === null || percent === null || v.bookmaker_id == null || v.market_and_bet_type == null) { invalid++; continue; }
+    if (!id || !(odds > 1) || percent === null || !Number.isInteger(num(v.bookmaker_id)) ||
+        num(v.bookmaker_id) < 1 || !Number.isInteger(num(v.market_and_bet_type)) || num(v.market_and_bet_type)<1) { invalid++; continue; }
     if (seen.has(id)) { duplicates++; continue; }
     seen.add(id);
     const ev = events.get(String(v.bookmaker_event_id)) ?? null;

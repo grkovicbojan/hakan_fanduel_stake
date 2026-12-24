@@ -52,6 +52,10 @@ export function matchPlayerKeys(fd, other) {
     const hits = [...fd].filter(([, fdName]) => sameishName(name, fdName));
     if (hits.length === 1) map.set(key, hits[0][0]);
   }
+  // Uniqueness must hold both ways: two short aliases cannot claim one athlete.
+  const claims = new Map();
+  for (const id of map.values()) claims.set(id,(claims.get(id) ?? 0)+1);
+  for (const [key,id] of map) if (claims.get(id)>1 || other.has(id)) map.delete(key);
   return map;
 }
 

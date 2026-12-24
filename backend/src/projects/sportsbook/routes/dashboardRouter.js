@@ -26,7 +26,7 @@ export function createDashboardRouter() {
       const websites = sites.map((site) => {
         const lastScrapedAt = site.last_scraped_at;
         const healthy = lastScrapedAt
-          ? now - new Date(lastScrapedAt).getTime() <= site.refresh_interval * 1000
+          ? now - new Date(lastScrapedAt).getTime() <= Math.max(45_000, site.scrape_interval * 2500)
           : false;
         return {
           id: site.id,

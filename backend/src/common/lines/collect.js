@@ -4,7 +4,9 @@ import express from "express";
 import { env } from "../config/env.js";
 import { parseFanduelProps } from "./fanduelProps.js";
 import { fanduelNbaGame, teamsKey } from "./normalize.js";
-import { getGame, ingestPage, saveGames, savedPages } from "./store.js";
+import { pool } from "../db/pool.js";
+import { checkGame, recordScan } from "./scans.js";
+import { getGame, ingestPage, saveGames } from "./store.js";
 import {
   isTipicoUrl,
   parseTipicoGameList,
@@ -18,11 +20,12 @@ import {
 const REFERENCE = "fanduel";
 
 /** Called by /api/scrape for every page the extension sends. Only FanDuel NBA game pages are read. */
-export function ingestFanduelScrape(url, html) {
+export function ingestFanduelScrape(url, html, checkedAt = null) {
   const game = fanduelNbaGame(url);
   if (!game) return null;
   const live = /data-phase2-live="true"/.test(html);
-  if (live) savedPages.emit("live", { ...game, at: new Date() });
+  const at = checkedAt ?? new Date();
+  if (live) return checkGame(REFERENCE,game.gameId,html,at).then(() => ({skipped:"Live game"}));
   let parsed = parseFanduelProps(html);
   // A closed alt section must not suppress a complete main market.
   if (parsed.incomplete) {
@@ -30,7 +33,13 @@ export function ingestFanduelScrape(url, html) {
     if (parsed.incomplete || !parsed.sections.includes("main")) return null;
   }
   const { sections, rows } = parsed;
-  return ingestPage({ book: REFERENCE, ...game, live, pageUrl: url, at: new Date(), sections, rows });
+  const guard = checkedAt ? Promise.resolve(true) : checkGame(REFERENCE,game.gameId,html,at);
+  return guard.then(async allowed => {
+    if (!allowed) return { skipped:"Game closed" };
+    const result = await ingestPage({ book: REFERENCE, ...game, live, pageUrl: url, at, sections, rows });
+    if (!result.skipped) await recordScan(REFERENCE,game.gameId,sections.includes("main") ? "prices" : "missing",at);
+    return result;
+  });
 }
 
 const digest = (s) => crypto.createHash("sha256").update(String(s)).digest();
@@ -54,8 +63,10 @@ export function createTipicoCollector() {
       if (kind === "list") {
         const games = parseTipicoGameList(html, url);
         await saveGames("tipico", games, at);
+        const states = new Map((await pool.query(`SELECT game_id,live_at,pre_until FROM line_scans
+          WHERE book='tipico' AND game_id=ANY($1::text[])`, [games.map(g=>g.gameId)])).rows.map(r=>[r.game_id,r]));
         const upcoming = games
-          .filter((g) => !g.startTime || new Date(g.startTime).getTime() > at.getTime())
+          .filter(g => !states.get(g.gameId)?.live_at && (!g.startTime || new Date(g.startTime)>at || states.get(g.gameId)?.pre_until>at))
           .sort((a, b) => String(a.startTime).localeCompare(String(b.startTime)));
         return res.json({
           games: upcoming.map((g) => ({ url: g.url, name: g.gameName, startTime: g.startTime })),
@@ -67,15 +78,24 @@ export function createTipicoCollector() {
       if (kind === "game") {
         const gameId = tipicoGameId(url);
         if (!gameId) return res.status(400).json({ message: "No game id in the address." });
+        if (!await checkGame("tipico",gameId,html,at)) return res.json({rows:0,players:0,skipped:"Game closed"});
         const parsed = parseTipicoPlayers(html);
         const players = new Set(parsed.rows.filter(r => r.market === "points" && r.source === "main").map(r => r.playerKey)).size;
         // Legacy clients send no scan metadata. A timed-out or stalled scan
         // must never move main_seen_at, refresh old prices or mark rows gone.
         if (scan && scan.complete !== true) {
-          return res.json({ rows: 0, players, skipped: "Incomplete page; previous snapshot retained" });
+          const state = scan.busy ? "loading" : scan.stalled ? "stalled" : scan.matched && !players ? "empty" :
+            !html ? "missing" : "incomplete";
+          await recordScan("tipico",gameId,state,at,scan);
+          return res.json({ rows: 0, players, skipped: "Incomplete page; previous snapshot retained", state });
         }
         const known = await getGame("tipico", gameId);
         if (!known && parsed.teams.length !== 2) return res.status(409).json({ message: "Unknown game: send the NBA list page first." });
+        if (!players && scan) {
+          const state = html.includes('data-testid="odds-row"') ? "unparsed" : "empty";
+          await recordScan("tipico",gameId,state,at,scan);
+          return res.json({rows:0,players:0,skipped:"No complete player points prices",state});
+        }
         const result = await ingestPage({
           book: "tipico",
           gameId,
@@ -88,7 +108,11 @@ export function createTipicoCollector() {
           sections: parsed.sections,
           rows: parsed.rows
         });
-        return res.json({ rows: result.skipped ? 0 : parsed.rows.length, players, ...result });
+        const state = result.held ? "quarantined" : result.skipped ? "incomplete" : players ? "prices" : "empty";
+        const saved = parsed.rows.filter(r=>r.source!=="main" || !result.held?.includes(r.playerKey));
+        const accepted = result.skipped ? 0 : players-(result.held?.length ?? 0);
+        await recordScan("tipico",gameId,state,at,{...scan,held:result.held?.length,accepted});
+        return res.json({ rows: result.skipped ? 0 : saved.length, players:accepted, state, ...result });
       }
       res.status(400).json({ message: 'kind must be "list" or "game".' });
     } catch (error) {

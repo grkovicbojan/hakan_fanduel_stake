@@ -214,6 +214,13 @@ function ClientCard({ client: c, urls, nowMs, reload }) {
           Address: <code>{c.url}</code>
         </p>
       )}
+      {health === "No player sections found" && <p className="banner warn">
+        Game pages loaded, but no player section was detected. It may not be published or the page layout may have changed.
+        No new prices were saved. Open the event and check the player section.
+      </p>}
+      {health === "Incomplete snapshots held" && <p className="banner warn">
+        Incomplete scans were not used to replace previous prices. Open the log for details.
+      </p>}
       {c.summary && <p className="muted">{c.summary}</p>}
       <div className="row">
         {sportsbook && (

@@ -763,8 +763,17 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   void schedulerTick();
 });
 
-async function postScrape(type, url, html) {
+const posts = new Map();
+function postScrape(type, url, html, quick=false) {
+  // Preserve order even when several mutations arrive during one upload.
   const at = new Date().toISOString();
+  const pending = (posts.get(url) ?? Promise.resolve()).then(()=>upload(type,url,html,quick,at));
+  posts.set(url,pending);
+  pending.finally(()=>{if(posts.get(url)===pending)posts.delete(url);});
+  return pending;
+}
+
+async function upload(type, url, html, quick, at) {
   const requestUrl = `${API_BASE}/api/scrape`;
   try {
     const response = await fetch(requestUrl, {
@@ -773,7 +782,7 @@ async function postScrape(type, url, html) {
       body: JSON.stringify({
         type,
         url,
-        data: html,
+        data: html, quick,
         timestamp: at
       })
     });
@@ -1303,7 +1312,22 @@ async function stopMonitoring() {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  void sender;
+  if (message.type==="FD_LIST_CHANGED") {
+    const url=normalizeUrl(sender.tab?.url || "");
+    if (!state.running || sender.frameId!==0 || url!==normalizeUrl(state.mainUrl) ||
+        state.tabByUrl.get(url)!==sender.tab.id) return false;
+    addTask({type:TASK_TYPES.ScrapeMainWebsite,url,chromeTabId:sender.tab.id,timestamp:Date.now()})
+      .then(()=>{scheduleNextTick(0);sendResponse({ok:true});});
+    return true;
+  }
+  if (message.type==="FD_MARKETS") {
+    const url=normalizeUrl(sender.tab?.url || "");
+    if (!state.running || sender.frameId!==0 || !url.startsWith("https://sportsbook.fanduel.com/basketball/nba/") ||
+        new URL(url).pathname!==message.path || state.tabByUrl.get(url)!==sender.tab.id ||
+        !state.globalUrlData.urls.includes(url) || !message.html) return false;
+    postScrape("S",url,message.html,true).then(result=>sendResponse({ok:result.result==="ok"}));
+    return true;
+  }
   if (message.type === "START_MONITORING") {
     startMonitoring(message.mainUrl).then(() => sendResponse({ ok: true }));
     return true;

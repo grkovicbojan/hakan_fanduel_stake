@@ -41,7 +41,10 @@ const liveColumns = now => [
 function Details({ itemKey, onClose }) {
   const [d, setD] = useState(null);
   useEffect(() => {
-    api.opportunity(itemKey).then(setD).catch(e => setD({ error: e.message }));
+    let active=true;
+    setD(null);
+    api.opportunity(itemKey).then(data=>{if (active) setD(data);}).catch(e=>{if (active) setD({ error: e.message });});
+    return ()=>{active=false;};
   }, [itemKey]);
   if (!d) return null;
   if (d.error) return <section className="card"><p className="bad-text">{d.error}</p></section>;
@@ -72,14 +75,18 @@ export default function Live({ feeds }) {
   const [now, setNow] = useState(Date.now());
 
   useEffect(() => {
-    let alive = true;
+    let alive=true, pending=false;
+    setItems([]);
+    setSelected(null);
     const load = async () => {
+      if (pending) return;
+      pending=true;
       try {
         const r = await api.opportunities({ state: 'open', feed, limit: 2000 });
         if (alive) { setItems(r.items); setError(null); setNow(Date.now()); }
       } catch (e) {
-        if (alive) setError(e.message);
-      }
+        if (alive) {setItems([]);setError(e.message);}
+      } finally {pending=false;}
     };
     load();
     const t = setInterval(load, 3000);

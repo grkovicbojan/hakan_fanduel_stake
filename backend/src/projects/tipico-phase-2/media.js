@@ -4,6 +4,8 @@ import express from "express";
 import { pool } from "../../common/db/pool.js";
 import { one, tx } from "../../common/db/portal.js";
 import { chunkBytes, maxMediaBytes, maxMediaMiB, telegramBytes } from "../../../../shared/media.mjs";
+import { personal } from "./personal.js";
+import { priceRow } from "../../../../shared/marketRules.mjs";
 import { message, telegram } from "./notify.js";
 
 export const formats = { "image/png": "png", "image/jpeg": "jpg", "video/mp4": "mp4", "video/quicktime": "mov", "video/webm": "webm" };
@@ -87,7 +89,7 @@ async function appendChunk(client, account, id, offset, chunk) {
 
 // Only metadata and original bytes cross this boundary. No sportsbook credentials,
 // device control, or bet execution permissions belong to the evidence service.
-export function mountMedia(router, route, share = telegram) {
+export function mountMedia(router, route, share = telegram, bots) {
   router.get("/media", route(async (req, res) => {
     const { rows } = await pool.query(`SELECT id,snapshot,captured_at,created_at,mime,scene,size,sha256 FROM p2_media
       WHERE account=$1 AND sha256 IS NOT NULL ORDER BY created_at DESC`, [req.account]);
@@ -105,10 +107,11 @@ export function mountMedia(router, route, share = telegram) {
     }
     await pool.query("DELETE FROM p2_media WHERE sha256 IS NULL AND created_at < now()-interval '1 day'");
     const id = randomUUID();
+    const {rules} = await personal(req.account);
     const { rowCount } = await pool.query(`INSERT INTO p2_media(id,account,snapshot,captured_at,mime,scene,size)
-      SELECT $1,$2,data || jsonb_build_object('detectedAt',changed_at),$3,$4,$5,$6 FROM p2_results
+      SELECT $1,$2,data || jsonb_build_object('detectedAt',changed_at,'savedRules',$9::jsonb),$3,$4,$5,$6 FROM p2_results
       WHERE key=$7 AND changed_at=$8 AND data->'model'='null'::jsonb`,
-      [id,req.account,capturedAt,mime,scene,size,key,changedAt]);
+      [id,req.account,capturedAt,mime,scene,size,key,changedAt,rules]);
     if (!rowCount) return res.status(409).json({ message: "The quote has changed. Check the original before linking it." });
     res.json({ id });
   }));
@@ -146,9 +149,13 @@ export function mountMedia(router, route, share = telegram) {
     const file = await getFile(req);
     if (!file) return res.sendStatus(404);
     if (file.size > telegramBytes) return res.status(413).json({ message:"Telegram allows files up to 50 MB. Download the original instead." });
+    const premium=req.body.channel==="premium";
+    const rules=premium ? await bots?.premiumRules(req.account,true) : file.snapshot.savedRules;
+    const quote=priceRow(file.snapshot,rules ?? undefined);
+    if (premium && (!quote.relevant || !quote.equal)) return res.status(409).json({message:"Outside the Premium rules."});
     const parts = [];
     for await (const part of originalParts(pool,file)) parts.push(part);
-    const caption = message({ row: file.snapshot, at: file.captured_at }).text;
+    const caption = message({ row: quote, at: file.captured_at }).text;
     await share(req.body.channel, file.scene + " · Smartphone\n" + caption, { ...file, original:Buffer.concat(parts), ext:formats[file.mime] });
     res.json({ sent: true });
   }));

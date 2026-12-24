@@ -250,12 +250,14 @@ async function round(job, startedAt) {
         if (page.scan) {
           const stats = page.scan;
           const note = "point players " + stats.initial + " → " + (answer.players ?? stats.final) +
-            ", opened " + stats.opened + ", more " + stats.more + ", saved prices " + answer.rows;
+            ", headers " + (stats.headers ?? 0) + ", matched " + (stats.matched ?? 0) + ", opened " + stats.opened + ", more " + stats.more + ", saved prices " + answer.rows;
           await update({}, label + ": " + note + (answer.skipped ? " · " + answer.skipped : ""), Boolean(answer.skipped));
         }
         if (answer.skipped) {
           summary.held++;
-          if (!page.html) summary.noSection++;
+          if (answer.state==="empty" || page.scan?.matched && !page.scan?.rows) summary.emptySection++;
+          else if (answer.state==="unparsed") summary.unparsed++;
+          else if (!page.html) summary.noSection++;
           continue;
         }
         if (answer.rows) lastPriceAt = Date.now();
@@ -387,11 +389,22 @@ async function readPage(kind, timeoutMs, playerSections, expected, controls = {}
   const safe = el => el && el.isConnected && !el.disabled && el.getAttribute("aria-disabled") !== "true" &&
     !el.closest(ROW + ',[data-testid="market-column"],a[href],form,[data-testid*="betslip" i]') &&
     !el.querySelector(ROW) && !el.hidden && el.getAttribute("aria-hidden") !== "true";
-  const groups = () => [...document.querySelectorAll(GROUP)].filter(g => g.querySelector(HEADER));
+  const groups = () => {
+    const result = [...document.querySelectorAll(GROUP)].filter(g => g.querySelector(HEADER));
+    // Not all event layouts give the accordion wrapper a state suffix.
+    for (const header of document.querySelectorAll(HEADER)) {
+      if (!header.closest || header.closest(GROUP)) continue;
+      const wrapper = header.parentElement;
+      if (wrapper && !result.includes(wrapper) && wrapper.querySelectorAll(HEADER).length===1) result.push(wrapper);
+    }
+    return result;
+  };
+  const collapsed = g => g.dataset.testid?.endsWith("-collapsed") ||
+    g.querySelector(HEADER)?.getAttribute?.("aria-expanded")==="false";
   const playerGroup = g => wanted.test(g.dataset.testid) || wanted.test(title(g.querySelector(HEADER)));
   const labels = g => [...g.querySelectorAll("span")].filter(s => !s.childElementCount)
     .map(title).filter(text => /^[^()]{2,80} \((?![\d.,]+\))[^()]{2,60}\) .{2,100}$/.test(text));
-  const keyOf = g => g.dataset.testid.replace(/-(collapsed|expanded)$/, "");
+  const keyOf = g => (g.dataset.testid || title(g.querySelector(HEADER))).replace(/-(collapsed|expanded)$/, "");
   const candidates = all => {
     const matching = all.filter(g => playerGroup(g) || (g.querySelector(ROW) && labels(g).length));
     return matching.filter(g => !matching.some(parent => parent !== g && parent.contains(g)));
@@ -419,6 +432,9 @@ async function readPage(kind, timeoutMs, playerSections, expected, controls = {}
     if (!isExpected()) return { ok: false, error: "Game tab changed" };
     const all = groups();
     const selected = candidates(all);
+    scan.headers=all.length;
+    scan.matched=selected.length;
+    scan.rows=selected.reduce((size,g)=>size+g.querySelectorAll(ROW).length,0);
     const now = Date.now();
     if (all.length || document.querySelector(ROW)) foundMarkets = true;
     if (selected.length && first) {
@@ -455,6 +471,7 @@ async function readPage(kind, timeoutMs, playerSections, expected, controls = {}
     }
     const busy = selected.some(g => g.matches('[aria-busy="true"]') ||
       g.querySelector('[aria-busy="true"],[role="progressbar"],[data-testid*="skeleton" i]'));
+    scan.busy=Number(busy);
     const click = (el, moreButton = false, playerAction = true) => {
       el.scrollIntoView({ block: "center" });
       el.click();
@@ -469,7 +486,7 @@ async function readPage(kind, timeoutMs, playerSections, expected, controls = {}
       // Always open the player header, including when the collapsed group
       // already holds one or more preview prices.
       const ordered = [...all].sort((a,b) => Number(playerGroup(b)) - Number(playerGroup(a)));
-      const closed = ordered.find(g => g.dataset.testid.endsWith("-collapsed") &&
+      const closed = ordered.find(g => collapsed(g) &&
         !opened.has(groupIds.get(g)) && safe(g.querySelector(HEADER)));
       let pending;
       for (const group of selected) {
@@ -500,6 +517,7 @@ async function readPage(kind, timeoutMs, playerSections, expected, controls = {}
           attempts.set(key, { count: attempt.count + 1, at: now });
           click(el, isMore);
         } else if (!busy && attempt.count >= 2 && now - attempt.at >= 2400) {
+          scan.stalled=1;
           break; // A stalled control is not a complete market.
         }
       } else if (!selected.length && !triedTab && now - started >= 1000) {
@@ -508,7 +526,7 @@ async function readPage(kind, timeoutMs, playerSections, expected, controls = {}
           title(el).length < 40 && wanted.test(title(el)));
         if (tab) { triedTab = true; click(tab); }
         else if (closed) { opened.add(groupIds.get(closed)); click(closed.querySelector(HEADER)); }
-        else if (now - started >= 9000 && foundMarkets) break;
+        else if (now - started >= 12500 && foundMarkets) break;
       } else if (closed && !busy && (!selected.length || now - playerChangedAt >= (pendingPlayers.size ? 5000 : 2100))) {
         // Check other market headers too; some events have different labels.
         opened.add(groupIds.get(closed));
@@ -516,7 +534,7 @@ async function readPage(kind, timeoutMs, playerSections, expected, controls = {}
       } else if (!closed && !busy && scrolled && now - changedAt >= 2300 &&
                  ((snapshots.size && !pendingPlayers.size) || now - started >= 9000)) {
         scan.complete = snapshots.size > 0 && !pendingPlayers.size && selected.every(g =>
-          g.querySelector(ROW) || g.dataset.testid.endsWith("-collapsed"));
+          g.querySelector(ROW) || collapsed(g));
         break;
       }
     }

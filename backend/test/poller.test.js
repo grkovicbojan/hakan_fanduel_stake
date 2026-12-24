@@ -100,3 +100,28 @@ test('429 pauses all requests with backoff', async t => {
   await poller.runCycle(feed);
   assert.ok(poller.pausedUntil > Date.now() + 50_000);
 });
+
+test('invalid HTTP 200 payloads and partially malformed pages cannot retire earlier items', async t=>{
+  const partial=page([1,2],undefined);
+  partial.bets[0].koef=0;
+  const {db,poller,feed}=await setup(t,[{json:page([1,2],2)},{json:{message:'upstream unavailable'}},
+    {json:partial},{json:{arbs:[],bets:[],error:'failed'}},{json:page([],0)}]);
+  await poller.runCycle(feed);
+  for (let i=0;i<3;i++){
+    await poller.runCycle(feed);
+    assert.equal((await one(db,'SELECT complete FROM cycles ORDER BY id DESC LIMIT 1')).complete,false);
+    assert.equal((await one(db,'SELECT COUNT(*) AS n FROM opportunities WHERE gone_ms IS NULL')).n,2);
+  }
+  await poller.runCycle(feed);
+  assert.equal((await one(db,'SELECT COUNT(*) AS n FROM opportunities WHERE gone_ms IS NULL')).n,0);
+});
+
+test('an explicitly removed token stays removed on restart and a small result budget caps the page',async t=>{
+  const {poller,calls,feed}=await setup(t,[{json:page([],0)}]);
+  await poller.setBudget({...config.defaults,maxResultsPerMinute:1});
+  await poller.runCycle(feed);
+  assert.equal(calls[0].body.get("per_page"),"1");
+  await poller.setToken('');
+  const restarted=await new Poller({store:poller.store,config}).init();
+  assert.equal(restarted.tokenStatus,"missing");
+});

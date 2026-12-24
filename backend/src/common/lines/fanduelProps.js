@@ -13,11 +13,11 @@ import { americanToDecimal, decodeEntities, playerKey } from "./normalize.js";
 const HEADER = /aria-label="([^"]+)" role="button" aria-expanded="(true|false)"/;
 const PRICE = /aria-label="([^"]+)" role="button" aria-selected="(?:true|false)"/g;
 
-const MAIN = /^(.+), (Over|Under) (\d+(?:\.\d+)?), ([+-]?\d+|EVEN) Odds$/i;
-const ALT = /^(.+) - Alt Points, (\d+(?:\.\d+)?) (Over|Under), ([+-]?\d+|EVEN) Odds$/i;
+const MAIN = /^(.+), (Over|Under) (\d+(?:\.\d+)?), ([+−-]?\d+|EVEN) Odds$/i;
+const ALT = /^(.+) - Alt Points, (\d+(?:\.\d+)?) (Over|Under), ([+−-]?\d+|EVEN) Odds$/i;
 const MILESTONE = /^([1-9]\d*)\+ Points$/;
 const MILESTONE_PRICE = /^(?:(\d+)\+ Points, )?([^,]+), ([+−-]?\d+|EVEN)(?: Odds)?$/i;
-const YES = /^(.+), ([+-]?\d+|EVEN)$/i;
+const YES = /^(.+), ([+−-]?\d+|EVEN)$/i;
 const COMBOS = { "Player Double Double": "double_double", "Player Triple Double": "triple_double" };
 
 /**

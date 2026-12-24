@@ -285,3 +285,18 @@ test("Tipico holds a smaller roster, ignores retries, clears on recovery and con
   assert.equal((await save(4.5,b)).gone,2);
   assert.deepEqual((await roster()).map(r=>r.player_key),["bb","bb"]);
 });
+
+test("quarantine an extreme, unconfirmed Tipico main without losing other players or rewriting observations",async()=>{
+  const code="tp-isolation", fixture={...game,book:"tipico",gameId:code,teamsKey:"okc-min",confirmShrink:true,sections:["main"]};
+  const gobert=mainA(90.5,1.75,1.95).map(r=>({...r,playerKey:"gobert",rawLabel:"Rudy Gobert (Minnesota) Over/Under 90,5 Points"}));
+  const other=mainA(14.5,1.81,1.91);
+  const result=await store.ingestPage({...fixture,rows:[...gobert,...other],at:at(2)});
+  assert.deepEqual(result.held,["gobert"]);
+  assert.equal(result.inserted,2);
+  const audit=await pool.query("SELECT quotes FROM line_reviews WHERE game_id=$1",[code]);
+  assert.match(audit.rows[0].quotes[0].label,/90,5/);
+  assert.equal((await pool.query("SELECT 1 FROM line_mainline_history WHERE game_id=$1 AND line=90.5",[code])).rowCount,0);
+  const fixed=await store.ingestPage({...fixture,rows:[...gobert.map(r=>({...r,line:9.5})),...other],at:at(3)});
+  assert.equal(fixed.mainlineChanges,1);
+  assert.deepEqual((await pool.query("SELECT line FROM line_mainline_history WHERE game_id=$1 AND player_key='gobert'",[code])).rows,[{line:9.5}]);
+});

@@ -1,5 +1,5 @@
 import "./sportsbook.css";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import DataTable from "../../common/DataTable.jsx";
 import { api } from "./api.js";
 import { formatRemainingToStart } from "../../common/format.js";
@@ -82,7 +82,7 @@ function WebsiteDetail({ w, onClose }) {
 export default function Dashboard() {
   const [currentOddsData, setCurrentOddsData] = useState([]);
   const [oldOddsData, setOldOddsData] = useState([]);
-  const activeThresholdRef = useRef(0);
+  const [error,setError] = useState("");
   const [websiteOverview, setWebsiteOverview] = useState(null);
   const [detailWebsite, setDetailWebsite] = useState(null);
   const [disableOdds10mDeadline, setDisableOdds10mDeadline] = useState(false);
@@ -106,29 +106,35 @@ export default function Dashboard() {
   };
 
   useEffect(() => {
-    activeThresholdRef.current = threshold;
+    let active=true, pending=false, previous=[];
     setCurrentOddsData([]);
     setOldOddsData([]);
-    const applyPayload = (payload) => {
-      const payloadThreshold = Math.max(0, Number(payload?.threshold ?? threshold) || 0);
-      // Ignore late updates from an older threshold subscription.
-      if (payloadThreshold !== activeThresholdRef.current) return;
-      setCurrentOddsData((prevCurrent) => {
-        setOldOddsData(prevCurrent);
-        return payload.rows ?? [];
-      });
-      setDisableOdds10mDeadline(Boolean(payload.disableOdds10mDeadline));
+    const refresh=async()=>{
+      if (!active || pending) return;
+      pending=true;
+      try {
+        const [prices,sites]=await Promise.allSettled([api.getDashboard({threshold}),api.getDashboardWebsites()]);
+        if (!active) return;
+        if (sites.status==="fulfilled") {
+          setWebsiteOverview(sites.value);
+          setDetailWebsite(old=>old && sites.value.websites.find(s=>s.id===old.id));
+        } else setWebsiteOverview(null);
+        if (prices.status==="rejected") {
+          previous=[];
+          setCurrentOddsData([]);
+          setError("Odds unavailable. Retrying automatically.");
+          return;
+        }
+        setError(sites.status==="rejected" ? "Website status unavailable." : "");
+        setOldOddsData(previous);
+        previous=prices.value.rows ?? [];
+        setCurrentOddsData(previous);
+        setDisableOdds10mDeadline(Boolean(prices.value.disableOdds10mDeadline));
+      } finally { pending=false; }
     };
-
-    api
-      .getDashboard({ threshold })
-      .then(applyPayload)
-      .catch(() => {});
-    const pollId = window.setInterval(() => {
-      api.getDashboard({ threshold }).then(applyPayload).catch(() => {});
-    }, 5000);
-    api.getDashboardWebsites().then(setWebsiteOverview).catch(() => {});
-    return () => window.clearInterval(pollId);
+    refresh();
+    const pollId=window.setInterval(refresh,5000);
+    return ()=>{active=false; window.clearInterval(pollId);};
   }, [threshold]);
 
   useEffect(() => {
@@ -161,7 +167,8 @@ export default function Dashboard() {
   // Compared with the previous refresh (5 s ago): up, down, or unchanged.
   const trendOf = (row) => {
     const previous = oldMap.get(keyOf(row));
-    if (previous == null || Number(row.arbitrage) > Number(previous)) return "up";
+    if (previous == null) return "same";
+    if (Number(row.arbitrage) > Number(previous)) return "up";
     return Number(row.arbitrage) < Number(previous) ? "down" : "same";
   };
   const ms = (v) => {
@@ -225,6 +232,7 @@ export default function Dashboard() {
   return (
     <section>
       <h2>Configured websites</h2>
+      {error && <p className="banner warn" role="alert">{error}</p>}
       {websiteOverview == null ? (
         <p className="muted">Loading website overview…</p>
       ) : websiteOverview.total === 0 ? (

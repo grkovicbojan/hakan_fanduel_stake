@@ -2,6 +2,8 @@ import express from "express";
 import { upsertScrapedInfo } from "../db/scrapedRepo.js";
 import { findWebsiteByUrl, ScrapeTypes } from "../db/websiteRepo.js";
 import { ingestFanduelScrape } from "../lines/collect.js";
+import { fanduelNbaGame } from "../lines/normalize.js";
+import { checkGame, recordScan } from "../lines/scans.js";
 import { logger } from "../lib/logger.js";
 
 export function createApiRouter(onScrape) {
@@ -26,20 +28,26 @@ export function createApiRouter(onScrape) {
         return res.status(404).json({ result: "not_found", message: "Website not found." });
       }
 
-      const record = await upsertScrapedInfo({
-        url,
-        data,
-        timestamp: new Date(timestamp).toISOString()
-      });
-
-      if (!record) {
-        return res.json({ result: "invalid" });
+      if (!Number.isFinite(new Date(timestamp).getTime())) return res.status(400).json({result:"invalid"});
+      const game = type === "S" && fanduelNbaGame(url);
+      const at = new Date();
+      if (game && !await checkGame("fanduel",game.gameId,data,at)) {
+        return res.json({result:"ok",skipped:"Game closed"});
       }
-
-      // Line comparison (Tipico page): its own tables; errors are logged there and never affect this reply.
-      if (type === "S") ingestFanduelScrape(url, data)?.catch(() => {});
-
-      const urls = await onScrape(type, url);
+      // Only full snapshots replace the other project's scrape. Fast updates
+      // are serialized by the extension and only affect player markets.
+      if (req.body.quick !== true || !game) {
+        const record = await upsertScrapedInfo({url,data,timestamp:new Date(timestamp).toISOString()});
+        if (!record) return res.json({result:"invalid"});
+      }
+      if (game) {
+        const result = await ingestFanduelScrape(url, data, at);
+        if (!result) await recordScan("fanduel",game.gameId,"incomplete",new Date());
+        if (result?.skipped || req.body.quick === true) {
+          return res.json({ result: "ok", skipped: result?.skipped });
+        }
+      }
+      const urls = await onScrape(type, url, data);
       if (type === "S") return res.json({ result: "ok" });
 
       return res.json({

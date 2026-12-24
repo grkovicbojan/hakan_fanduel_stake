@@ -2,6 +2,33 @@ import { useEffect, useRef, useState } from 'react';
 import { useConfirmation } from './Confirmation.jsx';
 import { api } from './adminApi.js';
 
+function Membership({chat}) {
+  const ask=useConfirmation();
+  const [userId,setId]=useState("");
+  const [note,setNote]=useState("");
+  const [busy,setBusy]=useState(false);
+  const actions={check:"Check membership",approve:"Approve request",decline:"Decline request",remove:"Remove member"};
+  async function run(action) {
+    const confirmed=action!=="check";
+    if (confirmed && !await ask({title:actions[action]+"?",icon:action==="approve"?"send":"delete",action:actions[action],
+      message:<>Telegram user <strong>{userId}</strong> in <strong>{chat}</strong>. This affects the actual group, not the website grant.
+        {action==="remove" && " This removes the member without permanently banning them."}</>})) return;
+    setBusy(true);setNote("");
+    try {
+      const reply=await api.groupMember({action,userId,chat,confirmed});
+      setNote("Telegram: "+reply.status);
+    } catch(e){setNote(e.message);} finally {setBusy(false);}
+  }
+  return <details>
+    <summary>Manage Telegram group members</summary>
+    <p className="small">The bot must be a group administrator. Approve or decline an existing join request, or remove a member. Website permissions are managed separately.</p>
+    <label>Telegram user ID <input inputMode="numeric" value={userId} disabled={busy} onChange={e=>{setId(e.target.value);setNote("");}}/></label>
+    <div className="row">{Object.entries(actions).map(([action,name])=><button key={action} type="button"
+      className={action==="remove"?"danger":""} disabled={busy || !/^[1-9]\d{0,15}$/.test(userId)} onClick={()=>run(action)}>{name}</button>)}</div>
+    {note && <p role="status">{note}</p>}
+  </details>;
+}
+
 export default function TelegramDialog({ account, close }) {
   const ask = useConfirmation();
   const dialog = useRef(null);
@@ -34,8 +61,8 @@ export default function TelegramDialog({ account, close }) {
   const save = e => {
     e.preventDefault();
     run(async () => {
-      const { token, chat, enabled, events } = form;
-      reset(await api.saveTelegram(account, { token, chat, enabled, events }));
+      const { token, chat, enabled, events,minimum,margin } = form;
+      reset(await api.saveTelegram(account, { token, chat, enabled, events, minimum:Number(minimum), margin:Number(margin) }));
       setNote(['info', 'Saved. Use Send test to check delivery.']);
     });
   };
@@ -101,6 +128,14 @@ export default function TelegramDialog({ account, close }) {
               <button type="button" onClick={() => { setCode(''); setNote(null); }}>Enter ID manually</button>
             </div>
           </div>}
+        {form.premium && <div>
+          <p>Premium is independent of personal alerts. Only posted, matching lines can qualify. Group controls are available after saving a supergroup or channel.</p>
+          <div className="grid">
+            <label>Minimum value (%)<input required type="number" min="0" step="any" value={form.minimum} onChange={e=>change({minimum:e.target.value})}/></label>
+            <label>FanDuel margin (%)<input required type="number" min="0" step="any" value={form.margin} onChange={e=>change({margin:e.target.value})}/></label>
+          </div>
+          <button type="button" onClick={()=>change({margin:7,minimum:2})}>Restore 2% / 7%</button>
+        </div>}
         <label className="bot-enable"><input type="checkbox" checked={form.enabled}
           onChange={e => change({ enabled: e.target.checked })} /> Automatic alerts</label>
         <div className="bot-options">
@@ -118,6 +153,7 @@ export default function TelegramDialog({ account, close }) {
         </div>
       </fieldset>
     </form>}
+    {form?.premium && form.hasToken && !form.dirty && /^(-100\d+|@)/.test(form.chat) && <Membership chat={form.chat}/>}
     {busy && <p role="status">Working…</p>}
     {note && <div role="status" className={'banner ' + note[0]}>{note[1]}</div>}
   </dialog>;

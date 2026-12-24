@@ -3,7 +3,11 @@ import { canAccess, PHASE2 } from "../../../../shared/projects.mjs";
 import { route } from "../../common/http.js";
 import { pool } from "../../common/db/pool.js";
 import { activeLineSql } from "../../common/lines/store.js";
-import { ledger, movement } from "./monitor.js";
+import { mountProfiles, rosterPage } from "./profiles.js";
+import { evaluateHistory } from "./evaluate.js";
+import { recentActivity, playerHistory, marketHistory, archive, freshness } from "./history.js";
+import { mountPersonal, personal, personalize, favoriteRows } from "./personal.js";
+import { priceRow } from "../../../../shared/marketRules.mjs";
 import { categories, destinations, message, telegram, validSubscription } from "./notify.js";
 import { mobile, mountMedia } from "./media.js";
 
@@ -19,7 +23,7 @@ async function playerPoints(gameId, playerKey) {
      JOIN p2_games p ON p.game_id=g.game_id
      WHERE o.book='fanduel' AND o.game_id=$1 AND o.player_key=$2
        AND o.market='points' AND o.source IN ('main','alt') AND o.side IN ('over','under')
-       AND p.live_at IS NULL AND (p.starts IS NULL OR p.starts>NOW())
+       AND p.live_at IS NULL AND (p.starts IS NULL OR greatest(p.starts,p.pre_until)>NOW())
        AND ${activeLineSql("o", "g")}
      GROUP BY o.source,o.line ORDER BY o.source DESC,o.line`, [gameId,playerKey]);
   return rows;
@@ -63,33 +67,81 @@ export function phase2Router(monitor, users, bots) {
       users.off("access", onAccess);
     });
   });
+  mountPersonal(router, route, monitor);
+  mountProfiles(router,route);
+  if (bots) {
+    router.get("/telegram",route(async(req,res)=>{
+      res.json(await bots.subscriptions(req.admin ? null : req.account));
+    }));
+    router.post("/telegram",route(async(req,res)=>{
+      res.json(await bots.subscriptions(req.admin ? null : req.account,req.body));
+    }));
+  }
   router.get("/board", route(async (req, res) => {
-    const [results, recent] = await Promise.all([
+    const [results, recent, prefs, health, premium, markets] = await Promise.all([
       pool.query(`SELECT r.*, h.key IS NOT NULL AS hidden FROM p2_results r
         LEFT JOIN p2_hidden h ON h.key=r.key AND h.account=$1 WHERE active ORDER BY changed_at DESC,key`, [req.account]),
-      pool.query(`SELECT * FROM (${ledger} AND h.game_id=ANY($1::text[]) AND p.live_at IS NULL
-        AND (p.starts IS NULL OR p.starts>now())) m WHERE previous IS NOT NULL ORDER BY at DESC,id DESC LIMIT 100`,
-        [[...monitor.games.keys()]])
+      recentActivity([...monitor.games.keys()]), personal(req.account), freshness(),
+      bots?.premiumRules(req.account,req.admin),
+      pool.query(`SELECT o.game_id,o.player_key,max(o.changed_at) FILTER(WHERE o.source='main' AND o.market='points') AS changed,
+          array_agg(DISTINCT CASE WHEN o.market='points' THEN 'Points · '||upper(o.source) ELSE replace(o.market,'_',' ') END) AS markets
+        FROM line_odds o JOIN line_games g USING(book,game_id)
+        WHERE o.book='fanduel' AND o.game_id=ANY($1::text[]) AND ${activeLineSql("o","g")}
+        GROUP BY o.game_id,o.player_key`,[[...monitor.games.keys()]])
     ]);
-    const rows = results.rows.filter(r => !monitor.closed(r.data)).map(r => ({
+    const candidates = results.rows.filter(r => !monitor.closed(r.data)).map(r => ({
       ...r.data, firstAt: r.first_at, changedAt: r.changed_at, availableAt: r.available_at, hidden: r.hidden
     }));
-    res.json({ rows, moves: recent.rows.map(movement).filter(r => !monitor.closed(r)), now: new Date(),
-      confirmed: monitor.confirmed, admin: req.admin, mobile: mobile(req),
+    const rows = personalize(candidates,prefs.rules);
+    const current = new Map();
+    for (const r of rows) if (r.fdGame && r.kind==="main") {
+      const k = r.fdGame+":"+r.playerKey;
+      if (!current.has(k)) current.set(k,{over:null,under:null});
+      const p=current.get(k);
+      p[r.side]=r.fdOdds;
+      if (!p.changedAt || p.changedAt<r.changedAt) p.changedAt=r.changedAt;
+      if (r.tpUrl) p.tpUrl=r.tpUrl;
+    }
+    const active = r=>!monitor.closed(r);
+    for (const m of markets.rows) {
+      const p=current.get(m.game_id+":"+m.player_key);
+      if (p) { p.markets=m.markets; p.changedAt=m.changed ?? p.changedAt; }
+    }
+    const players=recent.players.filter(active).flatMap(m=>{
+      const latest=current.get(m.fdGame+":"+m.playerKey);
+      return latest ? [{...m, ...latest, lineAt:m.changedAt}] : [];
+    });
+    res.json({ rows, players, publications:(recent.publications ?? []).filter(active), moves: recent.moves.filter(active), activity:recent.activity.filter(active),
+      rules:prefs.rules, favorites:favoriteRows(prefs.favorites,rows), watch:prefs.watch, health,
+      premium:premium && {rules:premium,rows:personalize(candidates,premium).filter(r=>r.relevant && r.equal && !r.hidden)},
+      now: new Date(), confirmed: monitor.confirmed, admin:req.admin,mobile:mobile(req),
       destinations: req.admin ? (bots ? await bots.channels() : destinations()) : [], categories, publicKey: monitor.keys.publicKey });
+  }));
+  router.get("/market-history",route(async(req,res)=>{
+    const {game,player}=req.query;
+    if (typeof game!=="string" || typeof player!=="string" || !game || !player) return res.sendStatus(400);
+    res.json(await marketHistory(game,player));
   }));
   router.get("/history", route(async (req,res) => {
     const { game, player } = req.query;
-    if (game && player) {
-      const { rows } = await pool.query(ledger + " AND h.game_id=$1 AND h.player_key=$2 ORDER BY h.at,h.id", [game,player]);
-      const estimates = await pool.query(`SELECT prediction,predicted_at,actual_odds,actual_fair,resolved_at FROM p2_estimates
-        WHERE prediction->>'fdGame'=$1 AND prediction->>'playerKey'=$2 ORDER BY predicted_at,id`, [game,player]);
-      const prices = monitor.closed({ fdGame: game }) ? [] : await playerPoints(game, player);
-      return res.json({ moves: rows.map(movement), estimates: estimates.rows, prices });
-    }
-    const { rows } = await pool.query(`SELECT DISTINCT ON(game_id,player_key) * FROM (${ledger}) m
-      ORDER BY game_id,player_key,at DESC,id DESC`);
-    res.json(rows.map(movement).sort((a,b) => b.changedAt-a.changedAt));
+    if (!game || !player) return res.json(await archive());
+    const [history,estimates,prices,tipico,profile] = await Promise.all([
+      playerHistory(game,player),
+      pool.query(`SELECT prediction,predicted_at,actual_odds,actual_fair,resolved_at FROM p2_estimates
+        WHERE prediction->>'fdGame'=$1 AND prediction->>'playerKey'=$2 ORDER BY predicted_at,id`, [game,player]),
+      monitor.closed({ fdGame: game }) ? [] : playerPoints(game, player),
+      pool.query(`SELECT data->>'tpUrl' AS link FROM p2_results WHERE data->>'fdGame'=$1 AND data->>'playerKey'=$2
+        AND data->>'tpUrl' IS NOT NULL ORDER BY changed_at DESC LIMIT 1`,[game,player]), rosterPage(player)
+    ]);
+    res.json({...history, profile, estimates:estimates.rows, prices, tpUrl:tipico.rows[0]?.link});
+  }));
+  router.get("/backtest",route(async(req,res)=>res.json(await evaluateHistory())));
+  router.get("/accuracy",route(async(req,res)=>{
+    const {rows}=await pool.query(`SELECT prediction->'model'->>'method' AS method,prediction->>'side' AS side,
+      count(*)::int AS estimates,count(actual_fair)::int AS resolved,count(DISTINCT key) FILTER(WHERE actual_fair IS NOT NULL)::int AS markets,
+      avg(abs((prediction->>'fair')::float8-actual_fair)) AS mae,
+      avg((prediction->>'fair')::float8-actual_fair) AS bias FROM p2_estimates GROUP BY 1,2 ORDER BY 1,2`);
+    res.json(rows);
   }));
   router.post("/hide", route(async (req,res) => {
     const { key, hidden, changedAt } = req.body;
@@ -113,7 +165,7 @@ export function phase2Router(monitor, users, bots) {
   }));
   router.post("/push", route(async (req,res) => {
     const { subscription, selected } = req.body;
-    if (!validSubscription(subscription) || !Array.isArray(selected) || selected.length > 6 ||
+    if (!validSubscription(subscription) || !Array.isArray(selected) || selected.length > Object.keys(categories).length ||
       !selected.every(k => typeof k === "string" && Object.hasOwn(categories,k))) return res.sendStatus(400);
     if (selected.length) await pool.query(`INSERT INTO p2_push (endpoint,account,subscription,categories,session_id) VALUES ($1,$2,$3,$4,$5)
       ON CONFLICT(endpoint) DO UPDATE SET account=excluded.account,subscription=excluded.subscription,categories=excluded.categories,session_id=excluded.session_id`,
@@ -130,9 +182,14 @@ export function phase2Router(monitor, users, bots) {
     const { rows: [row] } = await pool.query("SELECT data,changed_at FROM p2_results WHERE key=$1 AND active AND changed_at=$2",
       [req.body.key,req.body.changedAt]);
     if (!row || monitor.closed(row.data)) return res.sendStatus(409);
-    await share(req.body.channel, message({ row: row.data, at: row.changed_at }).text);
+    const rules = req.body.channel==="premium" ? await bots?.premiumRules(req.account,true) : (await personal(req.account)).rules;
+    const quoted=priceRow(row.data,rules ?? undefined);
+    if (req.body.channel==="premium" && (!quoted.equal || !quoted.relevant)) {
+      return res.status(409).json({message:"This quote does not meet the Premium minimum."});
+    }
+    await share(req.body.channel, message({ row: quoted, at: row.changed_at }).text);
     res.json({ sent: true });
   }));
-  mountMedia(router, route, share);
+  mountMedia(router, route, share, bots);
   return router;
 }

@@ -1,3 +1,4 @@
+import { upcomingFixtures } from "../fixtures.js";
 import { parentPort } from "node:worker_threads";
 import { getScrapedByUrl, upsertScrapedInfo } from "../../../common/db/scrapedRepo.js";
 import {
@@ -40,7 +41,8 @@ async function handleExtractMainApi(task) {
     return [];
   }
   const matchInfos = await extractMatchFromAPI(websiteUrl);
-  const list = Array.isArray(matchInfos) ? matchInfos : [];
+  if (!Array.isArray(matchInfos)) return [];
+  const list = matchInfos;
   await upsertScrapedInfo({
     url: websiteUrl,
     data: JSON.stringify(list),
@@ -57,12 +59,13 @@ async function handleExtractMain(task) {
   const websiteApi = await findWebsiteByUrl(websiteUrl, ScrapeTypes.API);
 
   if (websiteScrape) {
-    extractedMatches = await handleExtractMainScrape(task);
+    extractedMatches = task.fixtures ?? await handleExtractMainScrape(task);
   } else if (websiteApi) {
     extractedMatches = await handleExtractMainApi(task);
   }
 
-  extractedMatches = extractedMatches.filter((item) => !item.startTime || new Date(item.startTime) > new Date(Date.now()));
+  if (websiteScrape && !task.fixtures) extractedMatches = await upcomingFixtures(extractedMatches);
+  if (websiteApi) extractedMatches = extractedMatches.filter(item => !item.startTime || Date.parse(item.startTime)>Date.now());
 
   if (!websiteScrape && !websiteApi) {
     logger.warn("EXTRACT_MAIN skipped: no website_infos row for this URL.", { websiteUrl });
@@ -142,25 +145,25 @@ async function handleExtractSubScrape(task) {
     return [];
   }
   const detailed = extractDetailFromWebsite(scraped.result, websiteUrl);
-  return Array.isArray(detailed) ? detailed : [];
+  return {items:Array.isArray(detailed) ? detailed : [],at:scraped.timestamp};
 }
 
 async function handleExtractSubApi(task) {
   const websiteUrl = task.note;
   const detailed = await extractDetailFromAPI(websiteUrl);
-  const list = Array.isArray(detailed) ? detailed : [];
-
-  await upsertScrapedInfo({
+  if (!Array.isArray(detailed)) return null;
+  const list = detailed;
+  const record = await upsertScrapedInfo({
     url: websiteUrl,
     data: JSON.stringify(list),
     timestamp: new Date().toISOString()
   });
-  return list;
+  return record ? {items:list,at:record.timestamp} : null;
 }
 
 async function handleExtractSub(task) {
   const websiteUrl = task.note;
-  let detailed = [];
+  let batch;
 
   const mainWebsite = await findMainWebsiteByUrl(websiteUrl);
   const mainWebsiteUrl = mainWebsite?.website || websiteUrl;
@@ -168,9 +171,9 @@ async function handleExtractSub(task) {
   const websiteApi = await findWebsiteByUrl(mainWebsiteUrl, ScrapeTypes.API);
 
   if (websiteScrape) {
-    detailed = await handleExtractSubScrape(task);
+    batch = await handleExtractSubScrape(task);
   } else if (websiteApi) {
-    detailed = await handleExtractSubApi(task);
+    batch = await handleExtractSubApi(task);
   }
 
   if (!websiteScrape && !websiteApi) {
@@ -178,6 +181,7 @@ async function handleExtractSub(task) {
     return;
   }
 
+  const detailed=batch?.items ?? [];
   if (detailed.length === 0) {
     logger.warn("EXTRACT_SUB skipped: no details found for this URL.", { websiteUrl });
     return;
@@ -189,7 +193,7 @@ async function handleExtractSub(task) {
       category: typeof item?.category === "string" ? item.category.trim() : "",
       value: Number(item?.value)
     }))
-    .filter((item) => item.url && item.category && Number.isFinite(item.value));
+    .filter((item) => item.url===websiteUrl && item.category && Number.isFinite(item.value) && item.value>1);
 
   const dropped = detailed.length - rows.length;
   if (dropped > 0) {
@@ -206,7 +210,7 @@ async function handleExtractSub(task) {
     return;
   }
 
-  await upsertOddInfos(rows);
+  await upsertOddInfos(rows,batch.at);
 }
 
 async function handleCompareMatch(task) {
@@ -215,9 +219,9 @@ async function handleCompareMatch(task) {
   const nowMs = Date.now();
   const maxAgeMs = 300 * 1000;
   const isFreshOdd = (item) => {
-    const ts = Date.parse(item?.timestamp || "");
+    const ts = new Date(item?.timestamp).getTime();
     if (!Number.isFinite(ts)) return false;
-    return nowMs - ts <= maxAgeMs;
+    return ts <= nowMs+5000 && nowMs-ts <= maxAgeMs && Number.isFinite(item.value) && item.value>1;
   };
 
   const baselineList = (await getOddsByUrl(matchInfo.baseline_match_url)).filter(isFreshOdd);

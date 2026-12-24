@@ -28,7 +28,7 @@ export default function Tipico() {
 
   useEffect(() => {
     let alive = true;
-    const load = () => api.getLinesStatus().then((s) => alive && setStatus(s)).catch(() => {});
+    const load = () => api.getLinesStatus().then((s) => alive && setStatus(s)).catch(() => {if (alive) setStatus(null);});
     load();
     const t = setInterval(load, REFRESH_MS);
     return () => {
@@ -48,6 +48,10 @@ export default function Tipico() {
         <Stat name="FanDuel" s={fd} empty="no pages yet" />
         <Stat name={BOOK_NAME} s={tp} empty="no data yet" />
       </div>
+      {status?.reviews?.length>0 && <div className="banner warn" role="status">
+        Unverified player lines excluded from comparisons
+        {status.reviews.map(r=><div key={r.game_name+r.player_key}>{r.game_name} · {r.player_key} · Tipico {r.observed} · FanDuel {r.reference_line ?? "unavailable"}</div>)}
+      </div>}
       {tp && tp.lines_now === 0 && (
         <p className="muted">
           No active Tipico main lines. {tp.last_price_at
@@ -70,13 +74,13 @@ export default function Tipico() {
 }
 
 function Stat({ name, s, empty }) {
-  const live = s && Date.now() - new Date(s.last_page_at).getTime() < 10 * 60_000;
+  const live = s && s.lines_now>0 && Date.now() - new Date(s.last_price_at).getTime() < 10 * 60_000;
   return (
     <div className="stat">
       <span className={`status-dot ${live ? "status-dot--ok" : "status-dot--stale"}`} aria-hidden />
       <b>{name}</b>
       <span className="muted">
-        {s ? `${s.games_now} games · ${s.lines_now} main prices · last page ${ago(s.last_page_at)}` : empty}
+        {s ? `${s.games_now} games · ${s.lines_now} main prices · last price ${ago(s.last_price_at)}` : empty}
       </span>
     </div>
   );
@@ -88,12 +92,17 @@ function Comparisons({ onHistory }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   useEffect(() => {
-    let alive = true;
-    const load = () =>
-      api
-        .getLinesCompare(BOOK)
-        .then((d) => alive && (setData(d), setError("")))
-        .catch((e) => alive && setError(e.message));
+    let alive=true, pending=false;
+    const load = async () => {
+      if (pending) return;
+      pending=true;
+      try {
+        const result=await api.getLinesCompare(BOOK);
+        if (alive) {setData(result);setError("");}
+      } catch(e) {
+        if (alive) {setData(null);setError(e.message);}
+      } finally {pending=false;}
+    };
     load();
     const t = setInterval(load, REFRESH_MS);
     return () => {

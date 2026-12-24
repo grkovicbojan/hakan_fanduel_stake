@@ -23,11 +23,11 @@ test("1-2: durations and all six sorts, missing values last", () => {
     assert.deepEqual([a,{},b].sort(orderBy(key,1)),[b,a,{}]);
   }
 });
-test("3: actual ALT is additional and must use the same direction", () => {
+test("3: a matching ALT replaces the different main while preserving its reference", () => {
   const rows = feed([fd(15.5,1.7),tp(14.5,2),fd(14.5,1.8,"over","alt"),fd(14.5,1.6,"under","alt")]);
-  assert.deepEqual(rows.map(r => [r.kind,r.fdLine,r.tpLine,r.fdOdds]), [["main",15.5,14.5,1.7],["alt",14.5,14.5,1.8]]);
-  assert.equal(rows[0].ev,null);
-  assert.ok(rows[1].ev > 0);
+  assert.deepEqual(rows.map(r => [r.kind,r.fdLine,r.tpLine,r.fdOdds]), [["alt",14.5,14.5,1.8]]);
+  assert.equal(rows[0].reference,15.5);
+  assert.ok(rows[0].ev >= 2);
 });
 test("4: include equal lines with better prices and preserve unpaired sides and the direction rule", () => {
   const rows = [fd(20.5,1.7),tp(20.5,2),fd(20.5,2,"under"),tp(20.5,1.7,"under")];
@@ -49,14 +49,16 @@ test("6-7: full precision, no second adjustment, neutral, negative, different ru
   assert.equal(project(prices)[0].ev,null);
   assert.equal(feed(prices)[0].ev,(2/(1.7*1.07)-1)*100);
   prices[1].settlement = "regulation";
-  assert.equal(feed(prices)[0].ev,null);
+  assert.equal(feed(prices).length,0);
+  assert.equal(project(prices,true)[0].ev,null);
 });
 test("8: no extrapolation or incoherent curves; model bounds and complement", () => {
   const curve = [fd(9.5,1.2,"over","milestone"),fd(14.5,1.6,"over","milestone"),fd(19.5,2.6,"over","milestone")];
   for (const x of [5.5,14,25.5]) assert.equal(estimate(curve,x,"over"),null);
   assert.equal(estimate(curve.slice(1),16.5,"under"),null);
   assert.equal(estimate([...curve,fd(24.5,1.2,"over","milestone")],16.5,"under"),null);
-  const r = feed([fd(18.5,1.7),tp(16.5,1.9),...curve])[1];
+  const r = project([fd(18.5,1.7),tp(16.5,1.9),...curve],true)[1];
+  assert.equal(r.relevant,false);
   assert.equal(r.fdOdds,null);
   assert.ok(r.model.low < r.fair && r.model.high > r.fair && r.ev != null);
   assert.ok(Math.abs(1/r.fair + 1/estimate(curve,16.5,"under").fair - 1)<1e-12);
@@ -67,8 +69,8 @@ test("10: link to each book, never to an arbitrary host or script", () => {
   assert.equal(r.tpUrl,"https://sports.tipico.de/g");
   assert.equal(feed([{...fd(15,2),page_url:"javascript:alert(1)"},tp(14,2)])[0].fdUrl,null);
 });
-test("13: six switches and allowlisted device endpoints", () => {
-  assert.equal(Object.keys(categories).length,6);
+test("13: selectable event types and allowlisted device endpoints", () => {
+  for (const key of ["publication","movement","fdodds","identical","new","line","odds","alt","restored","favorite","watch"]) assert.ok(categories[key]);
   const sub = { endpoint:"https://fcm.googleapis.com/a",keys:{ p256dh:"a".repeat(87),auth:"c".repeat(22) } };
   assert.ok(validSubscription(sub));
   assert.ok(!validSubscription({...sub,endpoint:"https://127.0.0.1/"}));

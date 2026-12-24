@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useConfirmation } from './Confirmation.jsx';
 import { api } from './adminApi.js';
+import { PHASE2 } from '../../../shared/projects.mjs';
 import { Icon } from './Workspace.jsx';
 import TelegramDialog from './TelegramDialog.jsx';
 import DataTable from './DataTable.jsx';
@@ -16,12 +17,19 @@ export default function Users() {
   const [editing, setEditing] = useState(false);
   const [msg, setMsg] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [members,setMembers] = useState([]);
   const [bot, setBot] = useState(null);
   const editor = useRef(null);
 
-  const load = () => api.users().then(setData).catch(e => setMsg(['bad', e.message]));
+  const load = () => Promise.all([api.users().then(setData),api.premiumMembers().then(setMembers)]).catch(e => setMsg(['bad', e.message]));
   useEffect(() => { load(); }, []);
 
+  const premium = async (name,enabled) => {
+    setSaving(true);
+    try { setMembers(await api.premiumGrant(name,enabled)); }
+    catch (e) {setMsg(['bad',e.message]);}
+    finally {setSaving(false);}
+  };
   const togglePage = id => setForm(f => ({ ...f, pages: f.pages.includes(id) ? f.pages.filter(p => p !== id) : [...f.pages, id] }));
   const edit = u => {
     setForm({ name: u.name, password: '', pages: u.pages });
@@ -79,7 +87,10 @@ export default function Users() {
     <>
       <div className="row between">
         <h1>Users</h1>
-        <button onClick={() => setBot({})}>My Telegram</button>
+        <div className="row">
+          <button onClick={() => setBot({})}>My Telegram</button>
+          <button onClick={() => setBot({name:'~premium'})}>Premium Telegram</button>
+        </div>
       </div>
       {bot && <TelegramDialog account={bot.name} close={() => setBot(null)} />}
       <p>Manage project access for each account. Administrators have access to all four projects.</p>
@@ -95,7 +106,12 @@ export default function Users() {
                 render: u => (u.hasPassword ? 'set' : <span className="bad-text">not set: cannot log in</span>) },
               { key: 'updatedMs', label: 'Changed', text: u => utc(u.updatedMs) },
               { key: 'telegram', label: 'Phase 2', sort: false, filter: false,
-                render: u => <button onClick={() => setBot(u)}>Telegram</button> },
+                render: u => <div className="bot-grants">
+                  <button onClick={() => setBot(u)}>Telegram</button>
+                  <label><input type="checkbox" checked={members.includes(u.name)}
+                    disabled={saving || (!members.includes(u.name) && (!u.hasPassword || !u.pages.includes(PHASE2)))}
+                    onChange={e=>premium(u.name,e.target.checked)}/> Premium tab</label>
+                </div> },
               { key: 'actions', label: '', sort: false, filter: false, className: () => 'actions',
                 render: u => (
                   <>

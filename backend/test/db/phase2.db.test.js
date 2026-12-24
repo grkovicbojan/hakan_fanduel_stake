@@ -47,6 +47,8 @@ before(async () => {
   await pool.query("CREATE TABLE IF NOT EXISTS match_website_infos(name text,url text,start_time timestamptz)");
   await pool.query("ALTER TABLE match_website_infos ADD COLUMN IF NOT EXISTS timestamp timestamptz");
   await pool.query("TRUNCATE match_website_infos,line_games,line_odds,line_odds_history,line_mainline_history");
+  await pool.query("ALTER TABLE match_website_infos ADD COLUMN IF NOT EXISTS website text, ALTER COLUMN timestamp SET DEFAULT now()");
+  await pool.query("CREATE UNIQUE INDEX IF NOT EXISTS test_fixture_urls ON match_website_infos(website,url)");
   await monitor.start();
   await pool.query("TRUNCATE p2_games,p2_hidden,p2_results,p2_media_chunks,p2_media,p2_estimates,p2_push");
   const app=express().use(express.json({limit:"2mb"})).use((req,res,next) => {
@@ -62,9 +64,10 @@ after(async () => { server?.close(); await monitor.stop(); await pool.end(); });
 
 test("12: independent FanDuel movement alerts on every step including a return, without Tipico", async () => {
   for (const x of [14.5,15.5,18.5,24.5,22.5,14.5]) await post("fanduel",main(x));
-  assert.deepEqual(sent.map(e=>[e.type,e.row.lineDiff]),[1,3,6,-2,-8].map(n=>["movement",n]));
-  assert.equal(sent[0].row.over,1.7);
-  assert.equal(sent[0].row.under,1.8);
+  assert.equal(sent[0].type,"publication");
+  assert.deepEqual(sent.filter(e=>e.type==="movement").map(e=>[e.type,e.row.lineDiff]),[1,3,6,-2,-8].map(n=>["movement",n]));
+  assert.equal(sent[1].row.over,1.7);
+  assert.equal(sent[1].row.under,1.8);
   const board = await json("/board");
   assert.equal(board.moves.length,5);
   assert.equal(board.rows.length,2);
@@ -78,27 +81,30 @@ test("1,3,7,8: first seen, replacement of estimate with actual ALT, main unchang
   assert.equal((await call("/settlement",{confirmed:true})).status,403);
   await json("/settlement",{confirmed:true},"owner");
   const before = await feed();
-  assert.equal(before.length,2);
-  const forecast=before.find(r=>r.model);
-  assert.ok(forecast.ev != null && forecast.fdOdds === null);
+  assert.equal(before.length,1);
+  const forecast=before[0].estimate;
+  assert.ok(forecast.value != null && before[0].ev === null);
+  const predictionAt = (await pool.query("SELECT first_at FROM p2_results WHERE data->>'kind'='alt' AND active")).rows[0].first_at;
   await post("fanduel",[...main(15.5),...curve,price(14.5,1.7,"alt")]);
   const both = await feed();
-  assert.equal(both.length,2);
+  assert.equal(both.length,1);
   const actual=both.find(r=>r.kind==="alt");
   assert.equal(actual.ev.toFixed(2),"9.95");
-  assert.equal(actual.firstAt,forecast.firstAt);
-  assert.ok(actual.changedAt>forecast.changedAt);
+  assert.equal(actual.firstAt,predictionAt.toISOString());
+  assert.ok(actual.changedAt>predictionAt.toISOString());
   assert.equal(actual.model,null);
   assert.equal(sent.at(-1).type,"alt");
-  assert.equal(both.find(r=>r.kind==="main").ev,null);
+  assert.equal(actual.reference,15.5);
+  assert.ok((await json("/board")).rows.some(r=>r.superseded && !r.relevant && r.ev===null));
   const h=await json("/history?game=fanduel&player=dylanharper");
   assert.deepEqual(h.prices.map(p => [p.source,p.line,p.over,p.under]),
     [["main",15.5,1.7,1.8],["alt",14.5,1.7,null]]);
   assert.deepEqual((await json("/history?game=other&player=dylanharper")).prices,[]);
   assert.equal(h.estimates[0].actual_odds,1.7);
-  assert.equal(h.estimates[0].prediction.model.method,"milestone-logit-v1");
+  assert.equal(h.estimates[0].prediction.model.method,"main-milestone-logit-v2");
 });
 test("9: hide per account, restore manually, auto-restore on either book and reject stale requests",async () => {
+  await post("fanduel",main(15.5));
   const row=(await feed()).find(r=>r.kind==="main");
   const hide = {...row,hidden:true};
   await json("/hide",hide);
@@ -233,4 +239,157 @@ test("11: distinguish synthetic timestamps from real published tip-off; do not c
   const n=sent.length;
   await post("fanduel",main(14.5),game);
   assert.equal(sent.length,n);
+});
+
+test("FanDuel schedule corrections reach active comparisons without a price alert", async () => {
+  const { extractFanduelSportbookMatches } = await import("../../src/projects/sportsbook/extractors/fanduel.js");
+  const { replaceMatchWebsiteInfos } = await import("../../src/projects/sportsbook/db/matchWebsiteRepo.js");
+  const website = "https://sportsbook.fanduel.com/navigation/nba";
+  const url = "https://sportsbook.fanduel.com/basketball/nba/spurs-@-knicks-333";
+  const wrong = new Date(Date.now() + 3600000).toISOString();
+  const right = new Date(Date.now() + 37 * 3600000).toISOString();
+  const publish = async time => {
+    const link = `<a href="${url}">Game</a>`;
+    const html = `<ul><li><a href="/basketball/nba/bulls-@-heat-332">Earlier</a><time datetime="${wrong}"></time></li>
+      <li>${link}${"x".repeat(7100)}${time ? '<time datetime="' + time + '"></time>' : ''}${link}</li></ul>`;
+    const fixtures = extractFanduelSportbookMatches(html, website);
+    await replaceMatchWebsiteInfos(website, fixtures.map(m => ({
+      name: m.matchName, url: m.matchUrl, startTime: m.startTime
+    })));
+    await monitor.refresh();
+  };
+  const getRow = async () => (await json("/board")).rows.find(r => r.fdGame === "333" && r.side === "over");
+  await publish(wrong);
+  await post("fanduel", main(13.5), { pageUrl: url, gameId: "333", teamsKey: "knicks-spurs", startTime: null });
+  const original = await getRow();
+  assert.equal(original.start, wrong);
+  const n = sent.length;
+  let refreshed = false;
+  monitor.changes.once("change", () => { refreshed = true; });
+  await publish(right);
+  const updated = await getRow();
+  assert.equal(updated.start, right);
+  assert.equal(updated.changedAt, original.changedAt);
+  assert.equal(updated.firstAt, original.firstAt);
+  assert.equal(refreshed, true);
+  assert.equal(monitor.games.get("333").starts.toISOString(), right);
+  await publish(null);
+  assert.equal((await getRow()).start, right);
+  assert.equal((await pool.query("SELECT start_time FROM match_website_infos WHERE url=$1", [url])).rows[0].start_time.toISOString(), right);
+  assert.equal(sent.length, n);
+});
+
+test("isolated rules, below-minimum favorites, watches and odds-only history", async () => {
+  const fixture = {teamsKey:"personal",startTime};
+  const fd = { ...fixture,gameId:"f010",pageUrl:"https://sportsbook.fanduel.com/basketball/nba/a-@-b-010" };
+  const tp = { ...fixture,gameId:"t010",pageUrl:"https://sports.tipico.de/event/010" };
+  const first = await json("/board");
+  assert.deepEqual(first.rules,{margin:7,minimum:2});
+  await post("fanduel",main(10.5),fd);
+  await json("/watch",{action:"add",playerKey:"dylanharper"});
+  await json("/watch",{action:"settings",playerKey:"dylanharper",alerts:true});
+  assert.equal((await json("/board")).watch[0].alerts,true);
+  assert.deepEqual((await json("/board",null,"second")).watch,[]);
+  await post("fanduel",main(10.5,1.71),fd);
+  await post("fanduel",main(10.5,1.70),fd);
+  const history=await json("/history?game=f010&player=dylanharper");
+  assert.equal(history.moves.length,1);
+  assert.deepEqual(history.timeline.map(o=>[o.oldOver ?? null,o.over,o.under]),[[null,1.7,1.8],[1.7,1.71,1.8],[1.71,1.7,1.8]]);
+  const latest=(await json("/board")).activity.find(m=>m.fdGame==="f010");
+  assert.deepEqual([latest.type,latest.oldOver,latest.over,latest.oldUnder],["fdodds",1.71,1.7,1.8]);
+  await post("tipico",main(10.5,1.85),tp);
+  const item = body => body.rows.find(r=>r.fdGame==="f010" && r.side==="over");
+  const row = item(await json("/board"));
+  assert.equal(row.relevant,false);
+  await json("/favorites",{action:"add",key:row.key,changedAt:row.changedAt});
+  await json("/favorites",{action:"settings",bet:row.bet,alerts:true,threshold:5});
+  const before=(await json("/board")).favorites[0];
+  assert.equal(before.snapshot.value,row.value);
+  assert.equal(before.current.relevant,false);
+  assert.equal((await json("/board",null,"second")).favorites.length,0);
+  await json("/preferences",{margin:5,minimum:1});
+  assert.equal(item(await json("/board")).relevant,true);
+  assert.equal(item(await json("/board",null,"second")).relevant,false);
+  await post("tipico",main(10.5,2),tp);
+  const updated=(await json("/board")).favorites[0];
+  assert.equal(updated.current.value,(2/(1.7*1.05)-1)*100);
+  assert.equal(updated.snapshot.value,row.value);
+  assert.equal(updated.threshold,5);
+  await post("tipico",main(9.5,2),tp);
+  const moved=(await json("/board")).favorites[0];
+  assert.equal(moved.current,null);
+  assert.equal(moved.movedTo,9.5);
+  await json("/favorites",{action:"remove",bet:row.bet});
+  await json("/watch",{action:"remove",playerKey:"dylanharper"});
+  assert.equal((await json("/board")).favorites.length,0);
+  assert.equal((await call("/preferences",{margin:-1,minimum:2})).status,400);
+});
+
+test("observed live blocks ingest and price history even after a delayed start",async()=>{
+  const {ingestFanduelScrape}=await import("../../src/common/lines/collect.js");
+  const url="https://sportsbook.fanduel.com/basketball/nba/one-@-two-89099";
+  const markup='<li><div aria-label="Player Points" role="button" aria-expanded="true"></div>' +
+    '<div aria-label="David Price, Over 11.5, -110 Odds" role="button" aria-selected="false"></div></li>';
+  await pool.query("INSERT INTO line_scans(book,game_id,attempted_at,state,scheduled) VALUES('fanduel','89099',now(),'waiting',now()-interval '2 minutes')");
+  assert.ok((await ingestFanduelScrape(url,markup)).skipped);
+  await ingestFanduelScrape(url,'<ul data-phase2-pregame="true">'+markup+'</ul>');
+  await monitor.queue;
+  assert.ok((await json("/board")).rows.some(r=>r.fdGame==="89099" && r.delayed));
+  await ingestFanduelScrape(url,'<span data-phase2-live="true"></span>');
+  await monitor.queue;
+  assert.ok((await ingestFanduelScrape(url,markup.replace("11.5","12.5"))).skipped);
+  assert.equal((await pool.query("SELECT * FROM line_odds_history WHERE game_id='89099'")).rowCount,1);
+  assert.equal((await json("/board")).rows.some(r=>r.fdGame==="89099"),false);
+  assert.equal((await json("/history?game=89099&player=davidprice")).timeline.length,1);
+});
+
+test("FanDuel discovery schedules every independent NBA game, not just cross-book pairs",async()=>{
+  const {sportsbookIngest}=await import("../../src/projects/sportsbook/scheduler.js");
+  const {TaskQueue}=await import("../../src/projects/sportsbook/orchestrator/taskQueue.js");
+  const queue=new TaskQueue();
+  const collect=sportsbookIngest(queue);
+  const url="https://sportsbook.fanduel.com/navigation/nba";
+  const future=new Date(Date.now()+3600000).toISOString();
+  const past=new Date(Date.now()-3600000).toISOString();
+  const href=id=>"https://sportsbook.fanduel.com/basketball/nba/team-@-away-"+id;
+  const item=(id,date)=>`<li><a href="${href(id)}">Open</a><time datetime="${date}"></time></li>`;
+  const list=item(190,future)+item(191,future)+item(192,past);
+  assert.deepEqual(await collect("M",url,list),[href(190),href(191)]);
+  assert.equal(queue.pop().fixtures.length,2);
+  await pool.query("UPDATE line_scans SET live_at=now() WHERE book='fanduel' AND game_id='190'");
+  assert.deepEqual(await collect("M",url,list),[href(191)]);
+});
+
+test("market history for each side includes the prior quote; selected ALT alerts only",async()=>{
+  const fixture={pageUrl:"https://sportsbook.fanduel.com/basketball/nba/b-@-c-921",gameId:"921",teamsKey:"b-c"};
+  await post("fanduel",[...main(18.5),...curve,price(14.5,1.7,"alt"),price(14.5,2.1,"alt","under")],fixture);
+  await json("/watch",{action:"add",playerKey:"dylanharper"});
+  await json("/watch",{action:"settings",playerKey:"dylanharper",alerts:true,markets:["alt"]});
+  await post("fanduel",[...main(18.5),...curve,price(14.5,1.8,"alt"),price(14.5,2.1,"alt","under")],fixture);
+  const changes=await json("/market-history?game=921&player=dylanharper");
+  assert.equal(changes.length,6);
+  const change=changes.find(r=>r.event==="change");
+  assert.deepEqual([change.previous,change.odds,change.source,change.side],[1.7,1.8,"alt","over"]);
+  assert.equal(sent.at(-1).type,"watchMarket");
+  assert.equal(sent.at(-1).row.details[0].kind,"alt");
+  assert.equal((await call("/watch",{action:"settings",playerKey:"dylanharper",alerts:true,markets:["undef"]})).status,400);
+  await json("/watch",{action:"remove",playerKey:"dylanharper"});
+});
+
+test("a confirmed score change closes both books, never revives them, and does not refresh a quote",async()=>{
+  const {applyStatus}=await import("../../src/common/lines/gameClock.js");
+  const {checkGame}=await import("../../src/common/lines/scans.js");
+  const at=new Date();
+  const games=["tipico","fanduel"].map(book=>({book,game_id:"score-"+book}));
+  await applyStatus(games,{state:"pre"},at,monitor);
+  for(const g of games){
+    await pool.query("UPDATE line_scans SET scheduled=now()-interval '2 minutes' WHERE game_id=$1",[g.game_id]);
+    assert.equal(await checkGame(g.book,g.game_id,"",at),true);
+    assert.equal(await checkGame(g.book,g.game_id,"",new Date(+at+46000)),false);
+  }
+  await applyStatus(games,{state:"closed"},at,monitor);
+  await applyStatus(games,{state:"pre"},new Date(+at+5000),monitor);
+  for(const g of games)assert.equal(await checkGame(g.book,g.game_id,'data-phase2-pregame="true"',new Date()),false);
+  const stored=(await pool.query("SELECT live_at,success_at FROM line_scans WHERE game_id LIKE 'score-%'")).rows;
+  assert.ok(stored.length===2 && stored.every(r=>r.live_at && !r.success_at));
 });

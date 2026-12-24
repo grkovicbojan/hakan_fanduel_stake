@@ -36,6 +36,11 @@ CREATE TABLE IF NOT EXISTS account_telegram (
   enabled BOOLEAN NOT NULL DEFAULT false,
   events TEXT[] NOT NULL DEFAULT '{}'
 );
+ALTER TABLE account_telegram ADD COLUMN IF NOT EXISTS minimum float8 NOT NULL DEFAULT 2;
+ALTER TABLE account_telegram ADD COLUMN IF NOT EXISTS margin float8 NOT NULL DEFAULT 7;
+CREATE TABLE IF NOT EXISTS premium_access (
+  user_name TEXT PRIMARY KEY REFERENCES users(name) ON DELETE CASCADE
+);
 `;
 
 const SCHEMA_NAME = /^[a-z_][a-z0-9_]{0,62}$/;

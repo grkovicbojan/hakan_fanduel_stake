@@ -69,3 +69,26 @@ test("Phase 2: mark the current event live without treating a navigation label a
     assert.equal(result.html.includes('data-phase2-live="true"'),expected);
   }
 });
+
+test("collector observer reports rapid main reversals, duplicate suppression and live cutoff", async () => {
+  let listener, changed, disconnected = false, live = false, line = 10.5;
+  const reports = [];
+  const path = "/basketball/nba/a-@-b-123";
+  const quote = label => ({ getAttribute: () => label });
+  const main = { querySelector: () => null, closest: () => list,
+    querySelectorAll: () => ["Over","Under"].map(s=>quote("Fixture, "+s+" "+line+", -110 Odds")) };
+  const list = { querySelectorAll:()=>[], cloneNode:()=>({querySelectorAll:()=>[],outerHTML:"<ul>"+line+"</ul>"}) };
+  vm.runInNewContext(script, {
+    location:{pathname:path}, window:{location:{hostname:"sportsbook.fanduel.com"}},
+    document:{body:{},querySelectorAll:()=>[],querySelector:s=>s.includes("scoreboard") ?
+      {innerText:live ? "Q1 11:33" : "8:00 PM"} : s.includes("Player Points") ? {closest:()=>main} : list},
+    MutationObserver:class { constructor(f){changed=f;} observe(){} disconnect(){disconnected=true;} },
+    chrome:{runtime:{onMessage:{addListener:f=>{listener=f;}},sendMessage:async m=>reports.push(m)}}
+  });
+  await new Promise(resolve=>listener({type:"GET_PAGE_HTML",skipTargetClicks:true},null,resolve));
+  for (const value of [10.5,10.5,11.5,12.5,10.5]) {line=value;changed();}
+  assert.deepEqual(reports.map(r=>r.html),["<ul>10.5</ul>","<ul>11.5</ul>","<ul>12.5</ul>","<ul>10.5</ul>"]);
+  live=true; changed();
+  assert.equal(reports.at(-1).html,'<span data-phase2-live="true"></span>');
+  assert.equal(disconnected,true);
+});

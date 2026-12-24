@@ -121,7 +121,7 @@ export function parseTipicoPlayers(html) {
       if (!odds || !key) return;
       sections.add(section);
       teams.add(team.trim());
-      rows.push({ section, source: origin, market, side, line, odds, playerKey: key, playerName: name.trim() });
+      rows.push({ section, source: origin, market, side, line, odds, rawLabel: label, playerKey: key, playerName: name.trim() });
     };
     let x;
     const yes = prices[source.yes] ?? prices.Y ?? prices.Yes;

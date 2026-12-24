@@ -1,9 +1,15 @@
+import { deliveryFor, recipientProfiles } from "./personal.js";
 import webpush from "web-push";
 import { pool } from "../../common/db/pool.js";
 import { logger } from "../../common/lib/logger.js";
 
 export const categories = {
   movement: "FanDuel main line moved",
+  publication: "First FanDuel main line",
+  fdodds: "FanDuel main odds changed",
+  identical: "New qualifying same line",
+  favorite: "Favorite changed",
+  watch: "Watchlist player changed",
   new: "New comparison",
   odds: "Odds changed",
   line: "Comparison line changed",
@@ -41,10 +47,16 @@ const fixed = n => n == null ? "–" : n.toFixed(4);
 export function message({ type, row: r, at }) {
   const title = (categories[type] ?? "Player Points") + " · " + r.player;
   const body = [
-    r.game + " · Player Points",
-    r.previous != null ? `FanDuel ${r.previous} → ${r.fdLine} (${r.fdLine > r.previous ? "+" : ""}${r.fdLine - r.previous}) · Over ${fixed(r.over)} / Under ${fixed(r.under)}`
+    r.game + (r.details ? " · Player markets" : " · Player Points"),
+    r.status,
+    r.details?.slice(0,6).map(quote=>quote.name+": "+fixed(quote.old)+" → "+(quote.odds==null ? "withdrawn" : fixed(quote.odds))).join("\n"),
+    r.details?.length>6 && (r.details.length-6)+" more changes in History",
+    r.over!=null || r.under!=null ? r.previous != null ? `FanDuel ${r.previous} → ${r.fdLine} (${r.fdLine > r.previous ? "+" : ""}${r.fdLine - r.previous}) · Over ${fixed(r.over)} / Under ${fixed(r.under)}`
+      : `FanDuel ${r.fdLine} · Over ${fixed(r.over)} / Under ${fixed(r.under)}`
       : [r.side, r.fdLine != null && `FanDuel ${r.kind === "alt" ? "ALT " : ""}${r.fdLine} @ ${fixed(r.fdOdds)}`,
         r.tpLine != null && `Tipico ${r.tpLine} @ ${fixed(r.tpOdds)}`].filter(Boolean).join(" · "),
+    r.oldOver!=null && `Previous: Over ${fixed(r.oldOver)} / Under ${fixed(r.oldUnder)}`,
+    r.value!=null && r.ev==null && `Indicative value ${r.value.toFixed(2)}% · Settlement not verified`,
     r.fair && `${r.model ? "Model estimate" : "Adjusted"} ${fixed(r.fair)}${r.ev == null ? "" : " · EV " + r.ev.toFixed(2) + "%"}`,
     new Date(at).toISOString()
   ].filter(Boolean).join("\n");
@@ -90,24 +102,28 @@ export async function dispatch(event, keys, sendPush = webpush.sendNotification.
   const { row, type, account } = event;
   const expired = () => (row.start && +new Date(row.start) <= Date.now()) || row.expires <= Date.now();
   if (expired()) return;
-  const { title, body, text } = message(event);
+  const profiles = await recipientProfiles(event);
   const deliveries = [];
   // Account-specific actions never go to a group.
   if (!account && !row.model && type !== "restored") {
     const seen = new Set();
-    for (const channel of destinations()) {
+    const configured = destinations();
+    const personalPremium = configured.includes("premium") && bots && (await bots.settings("~premium")).hasToken;
+    for (const channel of configured) {
       const cfg = telegramConfig(channel);
-      if (!cfg.events.includes(type)) continue;
+      if (channel==="premium" && personalPremium) continue;
+      const chosen = deliveryFor(event,cfg.events,{},channel==="premium");
+      if (!chosen || seen.has(cfg.token+":"+cfg.chat) || expired()) continue;
       seen.add(cfg.token + ":" + cfg.chat);
-      deliveries.push(sendTelegram(cfg, text));
+      deliveries.push(sendTelegram(cfg, message(chosen).text));
     }
-    if (bots) deliveries.push(bots.broadcast(type, text, seen, expired));
+    if (bots) deliveries.push(bots.broadcast(event, profiles, seen, expired));
   }
   // Start observing these promises before waiting for the push subscription query.
   const telegramDone = Promise.allSettled(deliveries);
   const pushes = [];
   const { rows } = await pool.query(
-    "SELECT * FROM p2_push WHERE $1=ANY(categories) AND ($2::text IS NULL OR account=$2)", [type, account ?? null]);
+    "SELECT * FROM p2_push WHERE $1::text IS NULL OR account=$1", [account ?? null]);
   let permitted = new Set();
   if (rows.length) {
     try {
@@ -121,7 +137,10 @@ export async function dispatch(event, keys, sendPush = webpush.sendNotification.
     if (expired()) break;
     const ttl = Math.min(60, row.start ? Math.floor((+new Date(row.start) - Date.now()) / 1000) : 60);
     if (ttl < 1) break;
-    const payload = JSON.stringify({ title, body, start: row.start, player: row.player, type });
+    const chosen = deliveryFor(event,sub.categories,profiles.get(sub.account));
+    if (!chosen) continue;
+    const {title,body}=message(chosen);
+    const payload = JSON.stringify({ title, body, start: row.start, player: row.player, type:chosen.type });
     pushes.push(sendPush(sub.subscription, payload, {
       vapidDetails: { ...keys, subject: process.env.P2_PUSH_SUBJECT || "https://sport.weienwong.online" },
       TTL: ttl, urgency: "high", timeout: 10000

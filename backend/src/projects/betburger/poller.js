@@ -44,7 +44,7 @@ export class Poller {
     this.budget = new Budget(this.limits);
     const t = this.now();
     this.budget.seed(await store.recentRequestTimes(t - 3_600_000), await store.recentResults(t - 60_000));
-    this.token = (await store.getSetting('token', '')) || this.config.initialToken || '';
+    this.token = await store.getSetting('token', this.config.initialToken || '');
     this.tokenStatus = this.token ? 'unknown' : 'missing';
     this.running = Boolean(await store.getSetting('running', false));
     this.state = Object.fromEntries(this.feeds.map(f => [f.id, { nextDueMs: 0 }]));
@@ -116,7 +116,7 @@ export class Poller {
   }
 
   tick() {
-    if (this.busy || !this.running || this.blocked()) return;
+    if (this.closed || this.busy || !this.running || this.blocked()) return;
     const t = this.now();
     if (t < this.pausedUntil) return;
     this.maybePruneRaw(t);
@@ -124,7 +124,7 @@ export class Poller {
       .filter(f => f.enabled && f.filterIds.length && (this.state[f.id]?.nextDueMs ?? 0) <= t)
       .sort((a, b) => (this.state[a.id]?.nextDueMs ?? 0) - (this.state[b.id]?.nextDueMs ?? 0));
     const feed = due[0];
-    if (!feed || !this.budget.canSend(t, feed.perPage)) return;
+    if (!feed || !this.budget.canSend(t, Math.min(feed.perPage,this.limits.maxResultsPerMinute))) return;
     this.state[feed.id] = { ...this.state[feed.id], nextDueMs: t + feed.intervalSec * 1000 };
     this.busy = this.runCycle(feed)
       .catch(err => this.store.log('error', `${feedLabel(feed)}: ${err.message}`, this.now()))
@@ -139,9 +139,9 @@ export class Poller {
       .catch(e => this.store.log('error', `Removing old raw responses failed: ${e.message}`, t));
   }
 
-  async waitForBudget(expected) {
+  async waitForBudget(expected, current) {
     for (;;) {
-      if (!this.running || this.blocked() || this.closed) return false;
+      if (!current() || this.blocked() || expected > this.limits.maxResultsPerMinute) return false;
       const wait = this.budget.waitMs(this.now(), expected);
       if (wait === 0) return true;
       await sleep(Math.min(wait, 1000));
@@ -149,6 +149,9 @@ export class Poller {
   }
 
   async runCycle(feed) {
+    const token = this.token;
+    const feeds = this.feeds;
+    const current = () => this.running && !this.closed && this.token===token && this.feeds===feeds;
     const startedMs = this.now();
     const cycleId = await this.store.startCycle(feed.id, startedMs);
     const seen = new Set();
@@ -158,10 +161,12 @@ export class Poller {
     let failed = false;
     let requests = 0;
     let last = null;
+    let malformed = false;
 
     for (let seq = 0; seq <= feed.followUps; seq++) {
-      if (seq > 0 && !(await this.waitForBudget(feed.perPage))) break;
-      const res = await this.request(feed, [...exclude]);
+      const perPage = Math.min(feed.perPage,this.limits.maxResultsPerMinute);
+      if (!current() || (seq > 0 && !(await this.waitForBudget(perPage,current))) || !current()) break;
+      const res = await this.request({...feed,perPage}, [...exclude]);
       requests++;
       this.budget.recordRequest(res.sentMs);
       const raw = res.text != null ? zlib.gzipSync(res.text) : null;
@@ -169,13 +174,14 @@ export class Poller {
       if (!res.ok) {
         failed = true;
         await this.store.recordPoll({ seq, ...res, httpStatus: res.status, ok: false }, raw, [], { feedId: feed.id, cycleId });
-        this.handleError(feed, res);
+        if (current()) this.handleError(feed, res);
         last = res;
         break;
       }
 
       const norm = normalize(feed.kind, res.body, feed.mode);
       this.budget.recordResults(res.receivedMs, norm.received);
+      if (norm.invalid) malformed = true;
       let newInCycle = 0;
       for (const it of norm.items) {
         if (!seen.has(it.key)) { seen.add(it.key); newInCycle++; }
@@ -183,7 +189,7 @@ export class Poller {
       }
       if (seq === 0 && norm.totalByFilter !== null) totalByFilter = norm.totalByFilter;
       // BetBurger may return fewer results per request than per_page (its `limit`).
-      const pageSize = norm.limit > 0 ? Math.min(feed.perPage, norm.limit) : feed.perPage;
+      const pageSize = norm.limit > 0 ? Math.min(perPage, norm.limit) : perPage;
       const pageFull = norm.received >= pageSize;
       const moreByTotal = totalByFilter !== null && seen.size < totalByFilter;
       const fullPage = pageFull || moreByTotal;
@@ -192,17 +198,17 @@ export class Poller {
         received: norm.received, newInCycle, duplicates: norm.duplicates, invalid: norm.invalid,
         totalByFilter: norm.totalByFilter, total: norm.total, fullPage,
       }, raw, norm.items, { feedId: feed.id, cycleId });
-      this.onSuccess();
+      if (current()) this.onSuccess();
       last = { ...res, received: norm.received };
 
       // A short page means BetBurger had nothing more for this search. If its
       // own total still says more exist, the cycle stays incomplete.
-      if (!pageFull) { complete = !moreByTotal; break; }
+      if (!pageFull) { complete = !moreByTotal && !malformed && current(); break; }
       if (seq > 0 && newInCycle === 0) break; // exclusion brought nothing new; don't spend budget
     }
 
     let gone = 0;
-    if (complete && !failed) gone = await this.store.markGone(feed.id, cycleId, startedMs);
+    if (complete && !failed && current()) gone = await this.store.markGone(feed.id, cycleId, startedMs);
     const finishedMs = this.now();
     await this.store.finishCycle(cycleId, { finishedMs, requests, uniqueItems: seen.size, totalByFilter, complete, failed });
     this.state[feed.id] = {
@@ -258,13 +264,14 @@ export class Poller {
     for (const a of feed.eventArbTypes) params.append('event_arb_types[]', String(a));
     for (const x of excludeIds) params.append('excluded_bets[]', x);
 
-    const scrub = s => (s && this.token ? s.split(this.token).join('[token]') : s);
+    const token = this.token;
+    const scrub = s => (s && token ? String(s).split(token).join('[token]') : s);
     const sentMs = this.now();
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), this.config.requestTimeoutMs);
     try {
       const r = await this.fetchImpl(base + KINDS[feed.kind].path, {
-        method: 'POST',
+        method: 'POST', redirect: 'error',
         headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
         body: params.toString(),
         signal: ctrl.signal,
@@ -273,11 +280,15 @@ export class Poller {
       const receivedMs = this.now();
       let body = null;
       try { body = JSON.parse(text); } catch { /* reported below */ }
-      const ok = r.ok && body !== null && typeof body === 'object';
+      // A JSON error object, missing results or a malformed page is not a
+      // successful empty search. It must never retire prior opportunities.
+      const results = feed.kind === 'arbs' ? body?.arbs : body?.valuebets;
+      const ok = r.ok && Array.isArray(results) && !body.error && body.success!==false &&
+        (feed.kind!=='arbs' || results.length===0 || Array.isArray(body.bets));
       return {
         sentMs, receivedMs, durationMs: receivedMs - sentMs, status: r.status, ok, body, text,
         bytes: Buffer.byteLength(text ?? ''), httpDate: r.headers.get('date'),
-        error: ok ? null : scrub(body?.message ? `HTTP ${r.status}: ${body.message}` : r.ok ? 'Response is not JSON' : `HTTP ${r.status}`),
+        error: ok ? null : scrub(body?.message ? `HTTP ${r.status}: ${body.message}` : r.ok ? 'Invalid search response' : `HTTP ${r.status}`),
       };
     } catch (e) {
       const receivedMs = this.now();

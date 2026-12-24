@@ -34,10 +34,11 @@ export async function checkPassword(password, stored) {
 const view = r => ({ name: r.name, pages: r.pages, hasPassword: Boolean(r.password_hash), createdMs: Number(r.created_ms), updatedMs: Number(r.updated_ms) });
 
 export class Users extends EventEmitter {
-  constructor(db) {
+  constructor(db, clearPrivateState) {
     super();
     this.setMaxListeners(0);
     this.db = db;
+    this.clearPrivateState = clearPrivateState;
   }
 
   async list() {
@@ -87,6 +88,7 @@ export class Users extends EventEmitter {
     const name = String(rawName || '').toLowerCase();
     const { rowCount, ended } = await tx(this.db, async client => {
       const { rowCount } = await client.query('DELETE FROM users WHERE name=$1', [name]);
+      if (rowCount) await this.clearPrivateState?.(name);
       return { rowCount, ended: await this.endSessions(name, client) };
     });
     this.notifyEnded(ended);

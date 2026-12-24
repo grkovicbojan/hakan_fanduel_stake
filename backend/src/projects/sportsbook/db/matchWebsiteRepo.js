@@ -36,7 +36,14 @@ export async function replaceMatchWebsiteInfos(website, rows) {
      VALUES ${placeholders}
      ON CONFLICT (website, url) DO UPDATE
      SET name = EXCLUDED.name,
-         start_time = COALESCE(EXCLUDED.start_time, match_website_infos.start_time),
+         -- NOW() is the legacy placeholder for a missing time. A partial
+         -- FanDuel card must not erase an upcoming kickoff for the same URL.
+         start_time = CASE
+           WHEN EXCLUDED.url LIKE 'https://sportsbook.fanduel.com/%'
+             AND EXCLUDED.start_time = NOW() AND match_website_infos.start_time > NOW()
+           THEN match_website_infos.start_time
+           ELSE EXCLUDED.start_time
+         END,
          timestamp = NOW()`,
     values
   );

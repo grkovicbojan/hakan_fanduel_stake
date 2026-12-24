@@ -3,6 +3,8 @@ import { pool } from "../../common/db/pool.js";
 import { logger } from "../../common/lib/logger.js";
 import { activeLines, ensureLineSchema, savedPages } from "../../common/lines/store.js";
 import { bookUrl, fairOdds, project } from "./compare.js";
+import { favoriteTransitions } from "./personal.js";
+import { marketId, selectionLabel } from "../../../../shared/markets.mjs";
 import { pushKeys } from "./notify.js";
 import { schema } from "./schema.js";
 
@@ -16,8 +18,8 @@ const differs = (a,b,select) => JSON.stringify(select(a)) !== JSON.stringify(sel
 // when no kickoff exists; never treat that timestamp as an actual start.
 async function schedules() {
   await pool.query(`
-    INSERT INTO p2_games(game_id, monitored, starts)
-    SELECT g.game_id, g.last_seen_at > now()-interval '10 minutes', COALESCE(g.start_time,
+    INSERT INTO p2_games(game_id, monitored, starts,pre_until,live_at)
+    SELECT g.game_id, g.last_seen_at > now()-interval '10 minutes', COALESCE(g.start_time,s.scheduled,
       (SELECT m.start_time FROM match_website_infos m WHERE m.url=g.page_url AND m.start_time IS NOT NULL
         AND (m.timestamp IS NULL OR abs(extract(epoch FROM m.start_time - m.timestamp)) > 2)
         LIMIT 1),
@@ -26,33 +28,41 @@ async function schedules() {
         AND m.start_time > g.first_seen_at - interval '6 hours' AND m.start_time < g.first_seen_at + interval '10 days'),
       (SELECT t.start_time FROM line_games t WHERE t.book='tipico' AND t.teams_key=g.teams_key
         AND t.start_time BETWEEN g.first_seen_at - interval '6 hours' AND g.first_seen_at + interval '10 days'
-        ORDER BY abs(extract(epoch FROM t.start_time - g.last_seen_at)) LIMIT 1))
-    FROM line_games g LEFT JOIN p2_games p ON p.game_id=g.game_id
+        ORDER BY abs(extract(epoch FROM t.start_time - g.last_seen_at)) LIMIT 1)),s.pre_until,s.live_at
+    FROM line_games g LEFT JOIN line_scans s USING(book,game_id) LEFT JOIN p2_games p ON p.game_id=g.game_id
     WHERE g.book='fanduel' AND (p.game_id IS NULL OR g.last_seen_at > now()-interval '10 minutes')
     ON CONFLICT(game_id) DO UPDATE SET starts=coalesce(excluded.starts,p2_games.starts),
+      pre_until=excluded.pre_until,live_at=coalesce(p2_games.live_at,excluded.live_at),
       monitored=p2_games.monitored OR excluded.monitored
       WHERE ((excluded.starts IS NOT NULL AND p2_games.starts IS DISTINCT FROM excluded.starts)
-        OR (excluded.monitored AND NOT p2_games.monitored))
-      AND p2_games.live_at IS NULL AND (p2_games.starts IS NULL OR p2_games.starts > now())`);
-  return new Map((await pool.query(`SELECT g.game_id,g.teams_key,p.starts,p.live_at FROM line_games g
+        OR (excluded.monitored AND NOT p2_games.monitored)
+        OR excluded.live_at IS NOT NULL OR excluded.pre_until IS DISTINCT FROM p2_games.pre_until)
+      AND p2_games.live_at IS NULL AND (p2_games.starts IS NULL OR p2_games.starts > now() OR excluded.pre_until>now() OR excluded.live_at IS NOT NULL)`);
+  return new Map((await pool.query(`SELECT g.game_id,g.teams_key,(p.starts<=now() AND p.pre_until>now()) AS delayed,CASE WHEN p.starts<=now() AND p.pre_until>now() THEN p.pre_until ELSE p.starts END AS starts,p.live_at FROM line_games g
     JOIN p2_games p ON g.game_id=p.game_id WHERE g.book='fanduel' AND g.last_seen_at > now()-interval '10 minutes'`))
     .rows.map(g => [g.game_id, g]));
 }
 
-// The Phase 1 ledger stays untouched. This view cuts it at the earlier of
-// scheduled tip-off and the observed in-play marker, including archived games.
-export const ledger = `SELECT h.*,g.game_name,g.page_url,p.starts,p.live_at,
+// A positive pre-game observation can extend a delayed game, but a live
+// marker always wins. The immutable historical records remain available.
+export const openingWindow = " WINDOW opening AS (PARTITION BY h.game_id,h.player_key ORDER BY h.at,h.id)";
+export const ledger = `SELECT h.*,g.game_name,g.page_url,p.pre_until,CASE WHEN p.starts<=now() AND p.pre_until>now() THEN p.pre_until ELSE p.starts END AS starts,p.live_at,
+  first_value(h.line) OVER opening AS opening_line, first_value(h.at) OVER opening AS opening_at,
+  first_value(h.is_opening) OVER opening AS opening_known, first_value(h.over_odds) OVER opening AS opening_over,
+  first_value(h.under_odds) OVER opening AS opening_under,
   lag(h.line) OVER (PARTITION BY h.game_id,h.player_key ORDER BY h.at,h.id) AS previous
   FROM line_mainline_history h JOIN p2_games p USING(game_id)
   JOIN line_games g ON g.game_id=h.game_id AND g.book=h.book
   WHERE h.book='fanduel' AND h.market='points' AND (p.live_at IS NULL OR h.at<p.live_at)
-    AND (p.starts IS NULL OR h.at<p.starts)
+    AND (p.starts IS NULL OR h.at<greatest(p.starts,p.pre_until))
     AND (p.starts IS NOT NULL OR p.live_at IS NOT NULL OR p.monitored)`;
 
 export function movement(row) {
   return { key: "move:" + row.id, game: row.game_name, player: row.player_name, playerKey: row.player_key,
     fdGame: row.game_id, fdLine: row.line, previous: row.previous, lineDiff: row.previous == null ? null : row.line - row.previous,
-    over: row.over_odds, under: row.under_odds, changedAt: row.at, start: row.starts, fdUrl: bookUrl(row) };
+    over: row.over_odds, under: row.under_odds, changedAt: row.at,
+    opening: row.opening_line, openingAt:row.opening_at, openingKnown:row.opening_known,
+    openingOver:row.opening_over, openingUnder:row.opening_under, start: row.starts, fdUrl: bookUrl(row) };
 }
 
 export class Monitor {
@@ -123,22 +133,41 @@ export class Monitor {
     }
     // Every committed move has its own previous/new pair. Do not sample the
     // latest comparison table: A -> B -> A may happen between two refreshes.
-    if (page.book === "fanduel" && page.newMain.some(m => m.previous != null)) {
-      this.moves(page).catch(fail);
+    if (page.book === "fanduel" && (page.newMain.length || page.priceChanges?.length || page.marketChanges?.length)) {
+      this.schedule(() => this.moves(page));
     }
-    if (page.changed) this.schedule(() => this.refresh());
+    // A new complete page may retire an entire ALT section even if the
+    // remaining main prices are unchanged.
+    if (page.changed || page.book==="fanduel") this.schedule(() => this.refresh());
   };
 
   async moves(page) {
     let game = this.games.get(page.gameId);
-    if (!game) game = (await schedules()).get(page.gameId);
+    if (!game || passed(game.starts)) {
+      this.games=await schedules();
+      game=this.games.get(page.gameId);
+    }
     if (!game || game.live_at || passed(game.starts) || this.pendingLive.has(page.gameId)) return;
     for (const m of page.newMain) {
-      if (m.previous == null) continue;
       const row = { game: page.gameName, player: m.playerName, playerKey: m.playerKey, fdGame: page.gameId,
         fdUrl: bookUrl({ book: page.book, page_url: page.pageUrl }), previous: m.previous,
-        fdLine: m.line, over: m.over, under: m.under, start: game.starts, lineDiff: m.line - m.previous };
-      this.send({ type: "movement", at: page.at, row });
+        fdLine: m.line, over: m.over, under: m.under, start: game.starts, lineDiff: m.previous == null ? null : m.line - m.previous, openingKnown:m.opening };
+      this.send({ type: m.previous==null ? "publication" : "movement", at: page.at, row });
+    }
+    for (const m of page.priceChanges ?? []) {
+      this.send({type:"fdodds",at:page.at,row:{game:page.gameName,fdGame:page.gameId,player:m.playerName,
+        playerKey:m.playerKey,fdUrl:bookUrl({book:page.book,page_url:page.pageUrl}),start:game.starts,
+        fdLine:m.line,over:m.over,under:m.under,oldOver:m.oldOver,oldUnder:m.oldUnder}});
+    }
+    if (page.marketChanges?.length) {
+      const {rows}=await pool.query("SELECT DISTINCT player_key FROM p2_watch WHERE alerts AND markets && '{alt,milestone,double_double,triple_double}'::text[]");
+      const observed=new Set(rows.map(r=>r.player_key));
+      for (const [playerKey,list] of Map.groupBy(page.marketChanges,m=>m.playerKey)) {
+        if (!observed.has(playerKey)) continue;
+        const details=list.map(m=>({kind:marketId(m),name:selectionLabel(m),old:m.old,odds:m.odds}));
+        this.send({type:"watchMarket",at:page.at,row:{game:page.gameName,fdGame:page.gameId,player:list[0].playerName,
+          playerKey,fdUrl:bookUrl({book:page.book,page_url:page.pageUrl}),start:game.starts,details}});
+      }
     }
     this.changes.emit("change");
   }
@@ -150,9 +179,10 @@ export class Monitor {
       if (row.book === "fanduel") {
         const game = this.games.get(row.game_id);
         row.start_time = game?.starts ?? row.start_time;
+        row.delayed = Boolean(game?.delayed);
         return game && !game.live_at && !this.pendingLive.has(row.game_id) && !passed(row.start_time);
       }
-      return row.book === "tipico" && !passed(row.start_time) && (!closedTeams.has(row.teams_key) ||
+      return row.book === "tipico" && (!passed(row.start_time) || row.pre_until>new Date()) && (!closedTeams.has(row.teams_key) ||
         [...this.games.values()].some(g => g.teams_key === row.teams_key && !g.live_at && !passed(g.starts)));
     });
     const rows = project(active, this.confirmed);
@@ -172,25 +202,33 @@ export class Monitor {
       const line = prior && differs(row, prior, lines);
       const odds = prior && differs(row, prior, prices);
       const changed = line || odds;
-      const fresh = !prev?.active || (!prior.relevant && row.relevant);
+      const switched = prior && (Boolean(prior.superseded)!==row.superseded || prior.estimateKey!==row.estimateKey);
+      const fresh = !prev?.active || (prior?.superseded && !row.superseded);
       const update = changed || fresh;
       const actualAlt = row.kind === "alt" && !row.model && (fresh || prior?.model);
       if (changed) restore.push(row.key);
-      if (row.relevant && update && !initial) {
-        if (actualAlt) events.push({ type: "alt", row, at });
-        else if (fresh) events.push({ type: "new", row, at });
-        else {
-          if (line) events.push({ type: "line", row, at });
-          if (odds) events.push({ type: "odds", row, at });
-        }
+      if (row.fdGame && row.tpGame && !row.model && !row.superseded &&
+          (row.equal || row.relevant) && update && !initial) {
+        const type = actualAlt ? "alt" : fresh ? "new" : line ? "line" : "odds";
+        events.push({type,row,at,prior:prev?.active ? prior : null,also:line && odds ? ["odds"] : []});
       }
       if (row.model && update) predictions.push(row);
-      if (update || prior?.model?.samples !== row.model?.samples || prior?.model?.low !== row.model?.low ||
+      if (update || switched || prior?.verified !== row.verified || prior?.bet !== row.bet ||
+          prior?.model?.samples !== row.model?.samples || prior?.model?.low !== row.model?.low ||
           prior?.model?.high !== row.model?.high ||
           prior?.ev !== row.ev || +new Date(prior?.start) !== +new Date(row.start) ||
           prior?.fdUrl !== row.fdUrl || prior?.tpUrl !== row.tpUrl) {
         writes.push({ key: row.key, data: row, changed: update ? at : prev.changed_at,
           available: fresh ? at : prev.available_at });
+      }
+    }
+    if (!initial && (missing.length || writes.length)) {
+      const prior=[...old.values()].filter(r=>r.active).map(r=>r.data);
+      const transitions=favoriteTransitions(prior,rows,at);
+      if (transitions.length) {
+        const wanted=await pool.query("SELECT DISTINCT bet FROM p2_favorites WHERE alerts AND bet=ANY($1::text[])",[transitions.map(e=>e.row.bet)]);
+        const subscribed=new Set(wanted.rows.map(r=>r.bet));
+        events.push(...transitions.filter(e=>subscribed.has(e.row.bet)));
       }
     }
     const client = await pool.connect();
@@ -222,6 +260,8 @@ export class Monitor {
       throw error;
     } finally { client.release(); }
     for (const event of events) this.send(event);
-    if (missing.length || writes.some(w => w.changed === at) || events.length) this.changes.emit("change");
+    // A corrected kickoff must refresh open boards without resetting price
+    // timestamps or generating a new-comparison/odds notification.
+    if (missing.length || writes.length || events.length) this.changes.emit("change");
   }
 }

@@ -12,7 +12,7 @@ export function elapsed(value, now) {
 }
 export function orderBy(field, direction) {
   const value = row => ["start","changedAt","firstAt"].includes(field) ? Date.parse(row[field]) :
-    field === "ev" || row[field] == null ? row[field] : Math.abs(row[field]);
+    field === "ev" || field === "value" || row[field] == null ? row[field] : Math.abs(row[field]);
   return (a, b) => {
     const x = value(a), y = value(b);
     const mx = !Number.isFinite(x), my = !Number.isFinite(y);

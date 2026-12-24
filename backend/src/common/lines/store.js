@@ -6,6 +6,7 @@
 //   line_mainline_history every change of a player's main line, append-only (opening line = first row
 //                         with is_opening, when the line was seen to appear on a page that was already watched)
 import { EventEmitter } from "node:events";
+import { screenTipico } from "./quality.js";
 import { pool } from "../db/pool.js";
 import { logger } from "../lib/logger.js";
 
@@ -24,6 +25,17 @@ CREATE TABLE IF NOT EXISTS line_games (
 );
 ALTER TABLE line_games ADD COLUMN IF NOT EXISTS pending_sides text[];
 ALTER TABLE line_games ADD COLUMN IF NOT EXISTS pending_since timestamptz;
+CREATE TABLE IF NOT EXISTS line_reviews (
+  id BIGSERIAL PRIMARY KEY, book text NOT NULL, game_id text NOT NULL, player_key text NOT NULL,
+  at timestamptz NOT NULL, reference_line float8, quotes jsonb NOT NULL
+);
+CREATE TABLE IF NOT EXISTS line_scans (
+  book TEXT NOT NULL, game_id TEXT NOT NULL, attempted_at timestamptz NOT NULL,
+  success_at timestamptz, state TEXT NOT NULL, details jsonb NOT NULL DEFAULT '{}',
+  live_at timestamptz, pre_until timestamptz, scheduled timestamptz, PRIMARY KEY(book,game_id)
+);
+ALTER TABLE line_scans ADD COLUMN IF NOT EXISTS clock_at timestamptz;
+ALTER TABLE line_scans ADD COLUMN IF NOT EXISTS clock_status text;
 CREATE TABLE IF NOT EXISTS line_odds (
   book TEXT NOT NULL,
   game_id TEXT NOT NULL,
@@ -109,17 +121,28 @@ const keyOf = (r) => `${r.player_key ?? r.playerKey}|${r.market}|${r.side}|${r.l
 
 async function ingestNow({ book, gameId, teamsKey, gameName, pageUrl, startTime = null, at, sections, rows, live = false, confirmShrink = false }) {
   await ensureLineSchema();
+  if (live) {
+    if (book==="fanduel") savedPages.emit("live", { book, gameId, at });
+    await pool.query(`INSERT INTO line_scans(book,game_id,attempted_at,state,live_at) VALUES($1,$2,$3,'live',$3)
+      ON CONFLICT(book,game_id) DO UPDATE SET state='live',live_at=least(line_scans.live_at,$3)`,[book,gameId,at]);
+    return { skipped: "Live game" };
+  }
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
     const prev = (
       await client.query("SELECT last_seen_at, main_seen_at, pending_sides, pending_since FROM line_games WHERE book = $1 AND game_id = $2 FOR UPDATE", [book, gameId])
     ).rows[0];
+    if ((await client.query("SELECT 1 FROM line_scans WHERE book=$1 AND game_id=$2 AND live_at IS NOT NULL",[book,gameId])).rowCount) {
+      await client.query("ROLLBACK");
+      return { skipped: "Game closed" };
+    }
     if (prev && prev.last_seen_at >= at) {
       await client.query("ROLLBACK");
       return { skipped: "older than the last saved page" };
     }
     const hasMain = sections.includes("main");
+    const held = book==="tipico" ? await screenTipico(client,gameId,teamsKey,at,rows) : [];
     if (book === "tipico" && confirmShrink && prev?.main_seen_at) {
       // Compare players and sides, not thresholds: genuine line moves must
       // still be applied immediately. A network retry is not a second scan.
@@ -137,8 +160,15 @@ async function ingestNow({ book, gameId, teamsKey, gameName, pageUrl, startTime 
             "UPDATE line_games SET pending_sides=$3,pending_since=$4 WHERE book=$1 AND game_id=$2",
             [book, gameId, sides, at]);
           await client.query("COMMIT");
-          return { skipped: "Fewer main prices; awaiting a second complete scan" };
+          return { skipped: "Fewer main prices; awaiting a second complete scan", ...(held.length && {held}) };
         }
+      }
+    }
+    if (held.length) {
+      rows = rows.filter(r=>r.source!=="main" || !held.includes(r.playerKey));
+      if (!rows.some(r=>r.source==="main")) {
+        await client.query("COMMIT");
+        return { skipped:"Unverified player points held", held };
       }
     }
     await client.query(
@@ -155,7 +185,7 @@ async function ingestNow({ book, gameId, teamsKey, gameName, pageUrl, startTime 
     const existing = new Map(
       (
         await client.query(
-          "SELECT player_key, market, side, line, source, section, odds, gone_at FROM line_odds WHERE book = $1 AND game_id = $2",
+          "SELECT player_key, player_name, market, side, line, source, section, odds, gone_at FROM line_odds WHERE book = $1 AND game_id = $2",
           [book, gameId]
         )
       ).rows.map((r) => [keyOf(r), r])
@@ -240,6 +270,7 @@ async function ingestNow({ book, gameId, teamsKey, gameName, pageUrl, startTime 
       mains.set(r.playerKey, m);
     }
     const newMain = [];
+    const priceChanges = [];
     if (mains.size) {
       const last = new Map(
         (
@@ -254,6 +285,13 @@ async function ingestNow({ book, gameId, teamsKey, gameName, pageUrl, startTime 
       for (const m of mains.values()) {
         if (!last.has(m.playerKey)) newMain.push({ ...m, opening: watched });
         else if (last.get(m.playerKey) !== m.line) newMain.push({ ...m, previous: last.get(m.playerKey), opening: false });
+        else {
+          const old = side => existing.get([m.playerKey,"points",side,m.line,"main"].join("|"));
+          const over = old("over"), under = old("under");
+          if ((over?.odds ?? null) !== m.over || (under?.odds ?? null) !== m.under) {
+            priceChanges.push({ ...m, oldOver:over?.odds, oldUnder:under?.odds });
+          }
+        }
       }
     }
     if (newMain.length) {
@@ -268,8 +306,11 @@ async function ingestNow({ book, gameId, teamsKey, gameName, pageUrl, startTime 
 
     await client.query("COMMIT");
     // Phase 2 listeners run after commit and never block or roll back Phase 1.
-    savedPages.emit("saved", { book, gameId, teamsKey, gameName, pageUrl, at, live, newMain, changed: history.length > 0 });
-    return { inserted: inserts.length, changed: updates.length, gone: gone.length, mainlineChanges: newMain.length };
+    const marketChanges = book==="fanduel" ? history.filter(r=>r.source!=="main")
+      .map(r=>({playerKey:r.playerKey,playerName:r.playerName ?? existing.get(keyOf(r))?.player_name,
+        source:r.source,market:r.market,line:r.line,side:r.side,odds:r.odds,event:r.event,old:existing.get(keyOf(r))?.odds})) : [];
+    savedPages.emit("saved", { book, gameId, teamsKey, gameName, pageUrl, at, live, newMain, priceChanges, marketChanges, changed: history.length > 0 });
+    return { inserted: inserts.length, changed: updates.length, gone: gone.length, mainlineChanges: newMain.length, ...(held.length && {held}) };
   } catch (error) {
     await client.query("ROLLBACK").catch(() => {});
     throw error;
@@ -311,9 +352,11 @@ export async function activeLines() {
   await ensureLineSchema();
   const { rows } = await pool.query(
     `SELECT o.book, o.game_id, o.player_key, o.player_name, o.market, o.side, o.line, o.source, o.odds,
-            o.changed_at, o.last_seen_at, g.teams_key, g.game_name, g.start_time, g.page_url
+            o.changed_at, o.last_seen_at, g.teams_key, g.game_name, g.start_time, g.page_url,
+            s.scheduled, s.pre_until, s.live_at
      FROM line_odds o JOIN line_games g ON g.book = o.book AND g.game_id = o.game_id
-     WHERE ${activeLineSql("o", "g")}`
+     LEFT JOIN line_scans s ON s.book=g.book AND s.game_id=g.game_id
+     WHERE ${activeLineSql("o", "g")} AND s.live_at IS NULL`
   );
   return rows;
 }
@@ -366,8 +409,10 @@ export async function mainlineSummary(book, gameIds) {
 export async function mainlineHistory(book, gameId, playerKey) {
   await ensureLineSchema();
   const { rows } = await pool.query(
-    `SELECT player_name, line, over_odds, under_odds, is_opening, at FROM line_mainline_history
-     WHERE book = $1 AND game_id = $2 AND player_key = $3 AND market = 'points' ORDER BY at, id`,
+    `SELECT h.player_name,h.line,h.over_odds,h.under_odds,h.is_opening,h.at FROM line_mainline_history h
+     LEFT JOIN line_scans s USING(book,game_id)
+     WHERE book=$1 AND game_id=$2 AND player_key=$3 AND market='points'
+       AND (s.live_at IS NULL OR h.at<s.live_at) ORDER BY h.at,h.id`,
     [book, gameId, playerKey]
   );
   return rows;
@@ -377,7 +422,7 @@ export async function mainlineHistory(book, gameId, playerKey) {
 export async function recentMainlines(book) {
   await ensureLineSchema();
   const { rows } = await pool.query(
-    `SELECT g.game_id, g.teams_key, g.game_name, g.last_seen_at, h.player_key,
+    `SELECT g.game_id, g.teams_key, g.game_name, g.last_seen_at, h.player_key, max(coalesce(g.start_time,s.scheduled)) AS fixture_start,
             (ARRAY_AGG(h.player_name ORDER BY h.at DESC, h.id DESC))[1] AS player_name,
             (ARRAY_AGG(h.line ORDER BY h.at, h.id))[1] AS first_line,
             (ARRAY_AGG(h.at ORDER BY h.at, h.id))[1] AS first_at,
@@ -386,7 +431,8 @@ export async function recentMainlines(book) {
             COUNT(*)::int AS entries,
             MAX(h.at) AS last_change_at
      FROM line_games g JOIN line_mainline_history h ON h.book = g.book AND h.game_id = g.game_id AND h.market = 'points'
-     WHERE g.book = $1 AND g.last_seen_at > NOW() - INTERVAL '2 days'
+     LEFT JOIN line_scans s ON s.game_id=g.game_id AND s.book=g.book
+     WHERE g.book = $1 AND g.last_seen_at > NOW() - INTERVAL '2 days' AND (s.live_at IS NULL OR h.at<s.live_at)
      GROUP BY g.game_id, g.teams_key, g.game_name, g.last_seen_at, h.player_key`,
     [book]
   );
@@ -397,12 +443,15 @@ export async function bookStatus() {
   await ensureLineSchema();
   const { rows } = await pool.query(
     `SELECT g.book,
-            COUNT(*) FILTER (WHERE g.last_seen_at > NOW() - INTERVAL '10 minutes')::int AS games_now,
+            COUNT(*) FILTER (WHERE g.main_seen_at>now()-interval '10 minutes' AND s.live_at IS NULL
+              AND (coalesce(g.start_time,s.scheduled) IS NULL OR greatest(g.start_time,s.scheduled,s.pre_until)>now()))::int AS games_now,
             MAX(g.last_seen_at) AS last_page_at,
             (SELECT MAX(p.last_seen_at) FROM line_odds p WHERE p.book = g.book AND p.market = 'points' AND p.source = 'main') AS last_price_at,
             (SELECT COUNT(*)::int FROM line_odds o JOIN line_games g2 ON g2.book = o.book AND g2.game_id = o.game_id
-               WHERE o.book = g.book AND o.market = 'points' AND o.source = 'main' AND ${activeLineSql("o", "g2")}) AS lines_now
-     FROM line_games g GROUP BY g.book`
+               LEFT JOIN line_scans s2 ON s2.book=g2.book AND s2.game_id=g2.game_id
+               WHERE o.book = g.book AND o.market = 'points' AND o.source = 'main' AND ${activeLineSql("o", "g2")}
+                 AND s2.live_at IS NULL AND (coalesce(g2.start_time,s2.scheduled) IS NULL OR greatest(g2.start_time,s2.scheduled,s2.pre_until)>now())) AS lines_now
+     FROM line_games g LEFT JOIN line_scans s USING(book,game_id) GROUP BY g.book`
   );
   return rows;
 }

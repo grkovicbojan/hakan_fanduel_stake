@@ -40,6 +40,17 @@ export function playerUrl(row) {
     text(target.player) + ",-" + text((target.side === "under" ? "U " : "O ") + target.line);
   // Avoid a competing text-fragment scroll when the extension is present.
   const finder = typeof document !== "undefined" && document.documentElement.dataset.fdFinder;
-  url.hash = params.toString() + (finder ? "" : ":~:text=" + hint);
+  const fallback = target.kind==="main" ? "&text=Player%20Points" : "";
+  url.hash = params.toString() + (finder ? "" : ":~:text=" + hint + fallback);
   return url.href;
+}
+
+// Native text fragments scroll to rendered rows without requiring an extension.
+export function tipicoUrl(url, player) {
+  if (!url || !player) return url;
+  let target;
+  try { target = new URL(url); } catch { return null; }
+  if (target.protocol!=="https:" || !/(^|\.)tipico\.(de|at|com)$/.test(target.hostname)) return null;
+  target.hash = ":~:text=" + encodeURIComponent(player).replace(/-/g,"%2D");
+  return target.href;
 }

@@ -9,6 +9,8 @@ self.addEventListener("notificationclick", event => {
   event.notification.close();
   const url = new URL("/tipico-phase-2", self.location.origin);
   url.searchParams.set("player", event.notification.data.player);
-  if (event.notification.data.type === "movement") url.searchParams.set("view", "moves");
+  const type=event.notification.data.type;
+  if (["movement","publication","fdodds"].includes(type)) url.searchParams.set("view", "moves");
+  if (type==="watch" || type==="favorite") url.searchParams.set("view", type);
   event.waitUntil(self.clients.openWindow(url.href));
 });

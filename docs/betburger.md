@@ -37,3 +37,7 @@ BetBurger's written permission.
 
 The API reference is public: https://rest-api-pr.betburger.com/v3/api-docs (prematch) and
 https://rest-api-lv.betburger.com/v3/api-docs (live).
+
+### Polling integrity
+
+A malformed HTTP 200 response is not an empty search. Partial pages with invalid records cannot retire older results. The request page size is capped by the rolling result budget, including when a lower budget is applied. A token explicitly removed through the portal remains removed after restart. Do not run a paid test to validate these paths: the local mocked poller tests cover malformed payloads, restarts and rate limits.

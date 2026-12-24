@@ -376,6 +376,26 @@ test('Telegram: admin-only per-account settings, private lookup, test delivery a
   const board = headers => fetch(base + '/fanduel-api/lines/phase-2/board', { headers }).then(r => r.json());
   assert.ok((await board(boss)).destinations.includes('my bot'));
   assert.deepEqual((await board(member)).destinations, []);
+  const channel = {token:other,chat:'333',enabled:false,minimum:10,margin:6,events:['identical']};
+  await request('/~premium','PUT',channel,403,member);
+  const premium = await request('/~premium','PUT',channel);
+  assert.equal(premium.minimum,10);
+  assert.equal(premium.margin,6);
+  assert.ok((await board(boss)).destinations.includes('premium'));
+  assert.equal((await board(member)).premium,null);
+  await request('-access/member','PUT',{enabled:true},403,member);
+  await request('-access/member','PUT',{enabled:true});
+  assert.equal((await board(member)).premium.rules.minimum,10);
+  await request('-access/member','PUT',{enabled:false});
+  assert.equal((await board(member)).premium,null);
+  await request('/~premium','DELETE');
+  const alertsUrl=base+'/fanduel-api/lines/phase-2/telegram';
+  const myBot=await (await fetch(alertsUrl,{headers:member})).json();
+  assert.ok(myBot.configured && !myBot.chat && !myBot.token);
+  const changed=await fetch(alertsUrl,{method:'POST',headers:{...member,'x-phase-2':'1'},
+    body:JSON.stringify({events:['watch'],enabled:false,token:other,chat:'444'})});
+  assert.deepEqual((await changed.json()).events,['watch']);
+  assert.equal((await request('/member')).chat,'-123');
   const { AccountBots } = await import('../src/projects/tipico-phase-2/accountBots.js');
   const { dispatch } = await import('../src/projects/tipico-phase-2/notify.js');
   const bots = new AccountBots(db, 'boss', config.telegramKeyFile, telegramFetch);
@@ -409,4 +429,34 @@ test('Telegram: admin-only per-account settings, private lookup, test delivery a
   assert.equal((await request('/member')).hasToken, false);
   assert.equal((await request('', 'DELETE')).hasToken, false);
   assert.equal((await db.query('SELECT * FROM account_telegram')).rowCount, 0);
+});
+
+test("Premium group membership requires an admin, matching destination and explicit confirmation",async t=>{
+  const db=await testDb(t);
+  const dir=await mkdtemp(join(tmpdir(),"group-test-"));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const {AccountBots}=await import("../src/projects/tipico-phase-2/accountBots.js");
+  const calls=[];
+  let status="member";
+  const bots=new AccountBots(db,"boss",join(dir,"key"),async(url,init)=>{
+    assert.equal(init.redirect,"error");
+    const method=url.split("/").pop();
+    calls.push(method);
+    assert.equal(init.body.get("user_id"),"123456");
+    return {ok:true,json:async()=>({ok:true,result:method==="getChatMember"?{user:{id:123456},status}:true})};
+  });
+  const chat="-1000001234";
+  await bots.save("~premium",{chat,token:"123:"+"a".repeat(30),events:["new"],minimum:4,margin:7,enabled:false});
+  const args={chat,userId:"123456",action:"remove"};
+  await assert.rejects(bots.groupMember(args),/Confirm/);
+  await assert.rejects(bots.groupMember({...args,confirmed:true,chat:"-100888"}),/Save a Premium/);
+  assert.equal(calls.length,0);
+  status="administrator";
+  await assert.rejects(bots.groupMember({...args,confirmed:true}),/non-administrator/);
+  assert.deepEqual(calls,["getChatMember"]);
+  status="member";
+  assert.equal((await bots.groupMember({...args,confirmed:true})).status,"removed");
+  assert.equal(calls.at(-1),"unbanChatMember");
+  assert.equal((await bots.groupMember({...args,action:"approve",confirmed:true})).status,"approved");
+  assert.equal((await bots.groupMember({...args,action:"decline",confirmed:true})).status,"declined");
 });

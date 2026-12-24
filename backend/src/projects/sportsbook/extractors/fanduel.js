@@ -1,6 +1,7 @@
 /**
  * Fanduel sportsbook extractor, sportsbook.fanduel.com
  */
+import { parseFragment } from "parse5";
 import { formatLineNumber, isFanduelSportsbook, normalizeDetailToken, normalizeStartTime, siteHostname } from "./common.js";
 const NAME_KEYS = new Set([
     "name",
@@ -79,10 +80,10 @@ function normalizePotentialMatchUrl(raw, siteUrl) {
 export function extractFanduelSportbookMatches(html, websiteUrl) {
     const fromJson = extractFromScriptJson(html, websiteUrl);
     const fromAnchors = extractFromAnchors(html, websiteUrl);
-    const merged = dedupeMatches([...fromJson, ...fromAnchors]);
-    const filtered = applySiteSpecificFilters(merged, websiteUrl);
-    const result = dedupeByCanonicalMatchUrl(filtered);
-    return result;
+    // Keep duplicate links until their dates have been resolved. A JSON record
+    // or a navigation link may list the same game without a kickoff.
+    const filtered = applySiteSpecificFilters([...fromJson, ...fromAnchors], websiteUrl);
+    return dedupeByCanonicalMatchUrl(filtered);
 }
 
 function applySiteSpecificFilters(rows, siteUrl) {
@@ -148,56 +149,61 @@ function extractFromScriptJson(html, siteUrl) {
     return out;
 }
 
+function fixtureLink(node, siteUrl) {
+    const abs = resolveHref(siteUrl, node.attrs.find(attr => attr.name === "href")?.value);
+    if (!abs || !sameHost(abs, siteUrl)) return null;
+    const { pathname } = new URL(abs);
+    if (IGNORE_PATH.test(pathname) || pathname.length < 12) return null;
+    if (!MATCH_PATH_HINT.test(pathname) && !/\/[A-Za-z0-9_-]{10,}\b/.test(pathname)) return null;
+
+    const slug = pathname.replace(/\/+$/, "").split("/").pop();
+    let matchName;
+    try {
+        matchName = decodeURIComponent(slug).replace(/[-_]+/g, " ").slice(0, 120);
+    } catch {
+        return null;
+    }
+    if (isFanduelSportsbook(siteUrl) && !matchName.includes("@")) return null;
+    return { matchName, matchUrl: canonicalizeMatchUrl(abs) };
+}
+
 function extractFromAnchors(html, siteUrl) {
-    const host = siteHostname(siteUrl);
-    if (!host) return [];
+    if (!siteHostname(siteUrl) || !/<a\b/i.test(html)) return [];
 
-    const hrefRe = /href\s*=\s*["']([^"']+)["']/gi;
-    const out = [];
-    const seen = new Set();
-    let m;
-    while ((m = hrefRe.exec(html))) {
-        const abs = resolveHref(siteUrl, m[1]);
-        if (!abs || seen.has(abs)) continue;
-        if (!sameHost(abs, siteUrl)) continue;
-        const { pathname } = new URL(abs);
-        if (IGNORE_PATH.test(pathname)) continue;
-        if (pathname.length < 12) continue;
-        if (!MATCH_PATH_HINT.test(pathname) && !/\/[A-Za-z0-9_-]{10,}\b/.test(pathname)) continue;
-
-        seen.add(abs);
-        const segment =
-            pathname
-                .replace(/\/+$/, "")
-                .split("/")
-                .filter(Boolean)
-                .pop() || "event";
-        const matchName = decodeURIComponent(segment.replace(/[-_]+/g, " ").slice(0, 120));
-        const startTime = extractNearbyStartTime(html, m.index);
-        out.push({ matchName, matchUrl: abs, startTime });
+    // FanDuel renders two links per fixture, with the clock sometimes many
+    // kilobytes after the first link. Never search outside the enclosing card.
+    const links = [];
+    const stack = [{ node: parseFragment(html), card: null }];
+    while (stack.length) {
+        const { node, card: parent } = stack.pop();
+        let card = parent;
+        if (node.tagName === "li" || node.tagName === "tr" || node.tagName === "article" ||
+            node.attrs?.some(attr => attr.name === "role" && attr.value === "listitem")) {
+            card = { urls: new Set(), times: new Set() };
+        }
+        if (node.tagName === "a") {
+            const match = fixtureLink(node, siteUrl);
+            if (match) {
+                // A standalone link can own a nested time, but not a sibling's.
+                card ??= { urls: new Set(), times: new Set() };
+                card.urls.add(match.matchUrl);
+                links.push({ match, card });
+            }
+        } else if (node.tagName === "time" && card) {
+            const value = node.attrs.find(attr => attr.name === "datetime")?.value;
+            const date = normalizeStartTime(value);
+            if (date) card.times.add(date);
+        }
+        // Visit children in document order without recursion on deep pages.
+        for (let i = (node.childNodes?.length ?? 0) - 1; i >= 0; i--) {
+            stack.push({ node: node.childNodes[i], card });
+        }
     }
-    return out;
-}
 
-function extractNearbyStartTime(html, anchorIdx) {
-    if (!html || !Number.isFinite(anchorIdx)) return null;
-    const start = Math.max(0, anchorIdx - 3000);
-    const end = Math.min(html.length, anchorIdx + 6000);
-    const chunk = html.slice(start, end);
-    const timeAttr = /<time\b[^>]*\bdatetime="([^"]+)"/i.exec(chunk);
-    if (!timeAttr || !timeAttr[1]) return null;
-    return normalizeStartTime(timeAttr[1]);
-}
-
-function dedupeMatches(rows) {
-    const byUrl = new Map();
-    for (const row of rows) {
-        const u = row.matchUrl;
-        if (!u) continue;
-        const prev = byUrl.get(u);
-        if (!prev) byUrl.set(u, row);
-    }
-    return [...byUrl.values()];
+    return links.map(({ match, card }) => ({
+        ...match,
+        startTime: card.urls.size === 1 && card.times.size === 1 ? card.times.values().next().value : null
+    }));
 }
 
 /**
@@ -372,10 +378,11 @@ function normalizeMainCategory(raw) {
 }
 
 function parseValueToken(token) {
-    const m = String(token || "").match(/([+-]?\d+(?:[.,]\d+)?)(?:\s*Odds)?$/i);
-    if (!m) return null;
-    const n = Number.parseFloat(String(m[1]).replace(",", "."));
-    return Number.isFinite(n) ? n : null;
+    const price = String(token ?? "").trim().replace(/−/g, "-").replace(/\s+Odds$/i, "");
+    if (/^even$/i.test(price)) return 100;
+    if (!/^[+-]?\d+$/.test(price)) return null;
+    const n = Number(price);
+    return Number.isSafeInteger(n) && Math.abs(n)>=100 ? n : null;
 }
 
 function parsePointsToken(token) {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Pricing } from "./MonitorPanels.jsx";
 import { useConfirmation } from "../../common/Confirmation.jsx";
 import { phase, phaseUrl } from "./api.js";
 import { maxMediaBytes, maxMediaMiB, telegramBytes } from "../../../../shared/media.mjs";
@@ -55,6 +56,33 @@ function PushHelp({ state, retry }) {
     {help[state]}
     {state !== "loading" && <button type="button" onClick={retry}>Check again</button>}
   </div>;
+}
+
+function TelegramAlerts() {
+  const [prefs,setPrefs]=useState(null);
+  const [note,setNote]=useState("");
+  const [busy,setBusy]=useState(false);
+  useEffect(()=>{phase("/telegram").then(setPrefs).catch(e=>setNote(e.message));},[]);
+  const change=patch=>{setPrefs({...prefs,...patch});setNote("");};
+  const save=async()=>{
+    setBusy(true);
+    try {
+      setPrefs(await phase("/telegram",{enabled:prefs.enabled,events:prefs.events}));
+      setNote("Telegram alerts saved.");
+    } catch(e) {setNote(e.message);} finally {setBusy(false);}
+  };
+  return <section className="p2-telegram">
+    <h3>My Telegram alerts</h3>
+    {prefs && (prefs.configured ? <>
+      <label><input type="checkbox" disabled={busy} checked={prefs.enabled} onChange={e=>change({enabled:e.target.checked})}/> Automatic delivery</label>
+      <div className="bot-options">
+        {Object.entries(prefs.options).map(([k,v])=><label key={k}><input type="checkbox" disabled={busy}
+          checked={prefs.events.includes(k)} onChange={e=>change({events:e.target.checked ? [...prefs.events,k] : prefs.events.filter(x=>x!==k)})}/>{v}</label>)}
+      </div>
+      <button disabled={busy || (prefs.enabled && !prefs.events.length)} onClick={save}>Save Telegram alerts</button>
+    </> : <p>Ask an administrator to configure your Telegram destination in Users.</p>)}
+    {note && <p role="status">{note}</p>}
+  </section>;
 }
 
 export function Settings({ board, reload }) {
@@ -134,8 +162,10 @@ export function Settings({ board, reload }) {
       {note && <p role="status">{note}</p>}
     </div>
     <div>
-      <h3>Pricing & settlement</h3>
-      <p>Adjusted FanDuel = posted price × 1.07. EV = (Tipico ÷ adjusted FanDuel − 1) × 100. EV is an estimate, not a guaranteed return.</p>
+      <Pricing rules={board.rules} reload={reload}/>
+      <TelegramAlerts/>
+      <h3>Settlement</h3>
+      <p>Adjusted FanDuel = posted price × (1 + your margin / 100). EV = (Tipico ÷ adjusted FanDuel − 1) × 100. EV is an estimate, not a guaranteed return.</p>
       <p>Only matching lines and sides qualify. Confirm that both books use equivalent full-game NBA Player Points settlement, including overtime, participation and void rules.</p>
       {board.admin ? <label className="p2-check"><input type="checkbox" disabled={confirming !== null} checked={confirming ?? board.confirmed}
         onChange={async e => {

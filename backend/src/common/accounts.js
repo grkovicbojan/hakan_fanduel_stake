@@ -44,6 +44,15 @@ export function accountRouter({ users, config, bots }) {
     if (!req.user?.isAdmin) return res.sendStatus(403);
     next();
   });
+  r.get('/admin/telegram-access', adminRoute(async (req,res) => {
+    res.set('Cache-Control','private, no-store').json(await bots.members());
+  }));
+  r.put('/admin/telegram-access/:name', adminRoute(async (req,res) => {
+    res.set("Cache-Control","private, no-store").json(await bots.grant(req.params.name, req.body?.enabled));
+  }));
+  r.post('/admin/telegram/~premium/member',adminRoute(async(req,res)=>{
+    res.json(await bots.groupMember(req.body));
+  }));
   r.get(botRoutes, adminRoute(async (req, res) => {
     res.json(await bots.settings(req.params.name));
   }));

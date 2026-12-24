@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { phase, phaseUrl } from "./api.js";
+import { MarketHistory } from "./MarketHistory.jsx";
 import { PlayerFinder } from "./PlayerFinder.jsx";
-import { playerUrl } from "./fanduel.js";
+import { playerUrl, tipicoUrl } from "./fanduel.js";
 import { Capture, Evidence, Settings, Share } from "./Settings.jsx";
 import { date, elapsed, odds, orderBy, precise, signed } from "./tools.js";
+import { Move, Health, Favorite, WatchRow, Accuracy } from "./MonitorPanels.jsx";
 import "./phase2.css";
 
-const tabs = { feed: "Comparisons", main: "All main lines", moves: "FanDuel moves", history: "History", hidden: "Hidden", media: "Evidence" };
+const tabs = { feed: "Comparisons", moves: "FanDuel moves", main: "All main lines", history: "History", favorite: "Favorites", watch: "Watchlist", hidden: "Hidden", media: "Evidence", accuracy: "Accuracy" };
+const filters = { all:"All comparisons", different:"Different lines", equal:"Identical lines", below:"Below minimum" };
 const sorts = { changedAt: "Last update", firstAt: "First detected", start: "Game start", lineDiff: "Line gap", oddsDiff: "Odds gap", ev: "EV %" };
 const params = new URLSearchParams(location.search);
 const match = (r,q) => [r.game,r.player,r.side].join(" ").toLowerCase().includes(q.toLowerCase().trim());
@@ -20,26 +23,30 @@ function Quote({ label, line, price, href, red, source }) {
   </div>;
 }
 
-function Card({ row: r, board, now, hide, open }) {
+function Card({ row: r, board, now, hide, open, toggle, star }) {
   const recent = now - Date.parse(r.changedAt) < 300000;
   const badge = r.changedAt === r.firstAt ? "New" : "Updated";
   const red = Boolean(r.lineDiff);
-  const ev = r.ev == null ? null : Number(r.ev.toFixed(2));
+  const ev = r.value;
+  const favorite = board.favorites.some(f=>f.bet===r.bet);
+  const watching = board.watch.some(w=>w.player_key===r.playerKey);
   return <article className="p2-result">
     <div className="p2-name">
       <div className="p2-tags">
         <span>{r.model ? "Estimated ALT · Not posted" : r.kind === "alt" ? "FD ALT" : "Main"} · {r.side}</span>
+        {r.equal && <b className="p2-same">Same line</b>}
+        {r.superseded && <b>ALT posted</b>}
         {recent && <b className={badge === "New" ? "p2-new" : "p2-updated"}>{badge}</b>}
       </div>
       <strong>{r.player}</strong><small>{r.game}</small>
-      <small title={r.start && precise(r.start)}>Starts {date(r.start)}</small>
+      <small title={r.start && precise(r.start)}>{r.delayed ? "Delayed · awaiting tip-off" : "Starts "+date(r.start)}</small>
     </div>
     <div className="p2-prices">
       <Quote label="FanDuel" line={r.fdLine} price={r.fdOdds} href={r.model ? null : playerUrl(r) ?? r.fdUrl} source={r.fdGame && (r.model ? "Model" : r.kind === "alt" ? "ALT" : "Main")} red={red}/>
-      <Quote label="Tipico" line={r.tpLine} price={r.tpOdds} href={r.tpUrl} source={r.tpGame && "Main"} red={red}/>
+      <Quote label="Tipico" line={r.tpLine} price={r.tpOdds} href={tipicoUrl(r.tpUrl,r.player)} source={r.tpGame && "Main"} red={red}/>
       <div className="p2-quote"><small>{r.model ? "Est. fair" : "Fair FD"}</small>
-        <strong>{odds(r.fair)}</strong><span>{r.model ? "Model" : "× 1.07"}</span></div>
-      <div className="p2-quote"><small>{r.model ? "Est. EV" : "EV"}</small>
+        <strong>{odds(r.fair)}</strong><span>{r.model ? "Model" : "× "+(1+r.margin/100)}</span></div>
+      <div className="p2-quote"><small>{board.confirmed ? "EV" : "Value*"}</small>
         <strong className={ev > 0 ? "p2-green" : ev < 0 ? "p2-red" : ""}>{ev == null ? "—" : signed(ev,2)+"%"}</strong>
         <span className={red ? "p2-red" : ""}>{red ? "Δ " + signed(r.lineDiff) : r.lineDiff === 0 ? "Same line" : "Unpaired"}</span>
       </div>
@@ -50,26 +57,22 @@ function Card({ row: r, board, now, hide, open }) {
       <small>Available · {elapsed(r.availableAt, now)}{r.oddsDiff != null && " · Odds Δ " + signed(r.oddsDiff,4)}</small>
     </div>
     <div className="p2-actions">
+      {r.fdGame && <button aria-pressed={watching} onClick={()=>toggle(r)}>{watching?"Watching":"Watch"}</button>}
+      {r.bet && !r.superseded && <button aria-pressed={favorite} onClick={()=>star(r)}>{favorite?"★ Saved":"☆ Favorite"}</button>}
       <button onClick={() => hide(r)}>{r.hidden ? "Restore" : "Hide"}</button>
       <button onClick={() => open(r)}>Details</button>
     </div>
+    {r.estimate && <div className="p2-model">
+      Estimated ALT {r.tpLine} · Not posted · Fair {odds(r.estimate.fair)} · Estimated value {signed(r.estimate.value,2)}%
+      {" · "}{r.estimate.model.samples} milestones{r.estimate.model.anchored?" + main":""}
+    </div>}
     {r.kind === "alt" && <div className="p2-model">FanDuel main {r.reference} → Tipico {r.tpLine}
       {r.model && " · Estimate only, not a posted price · Fair sensitivity " + odds(r.model.low) + "–" + odds(r.model.high) +
         " · " + r.model.samples + " milestones"}</div>}
   </article>;
 }
 
-function Move({ m, open }) {
-  return <div className="p2-move">
-    <div><strong>{m.player}</strong><small>{m.game}</small></div>
-    <div><strong>{m.previous == null ? "First seen" : m.previous} → {m.fdLine} <span className="p2-red">{m.previous != null && signed(m.lineDiff)}</span></strong>
-      <small>Over {odds(m.over)} · Under {odds(m.under)}</small></div>
-    <small>{precise(m.changedAt)}</small>
-    {open && <button onClick={() => open(m)}>History</button>}
-  </div>;
-}
-
-function Details({ row, board, close, uploaded }) {
+function Details({ row, board, close, uploaded, now }) {
   const dialog = useRef();
   const [data,setData] = useState(null);
   const [error,setError] = useState("");
@@ -83,15 +86,19 @@ function Details({ row, board, close, uploaded }) {
   return <dialog ref={dialog} className="p2-dialog" onCancel={close}>
     <div className="p2-line"><h3>{row.player} · Player Points</h3><button onClick={close}>Close</button></div>
     <p>{row.game} · {date(row.start)}</p>
-    <PlayerFinder row={row} prices={data?.prices} />
+    <PlayerFinder row={row} prices={data?.prices} admin={board.admin} profile={data?.profile}/>
+    {row.estimate && <p>Estimate only · not posted. {row.estimate.model.method} · Fair sensitivity {odds(row.estimate.model.low)}–{odds(row.estimate.model.high)}</p>}
     <div className="p2-actions">
-      {row.tpUrl && <a href={row.tpUrl} target="_blank" rel="noreferrer">Tipico MAIN · {row.tpLine} ↗</a>}
-      {row.kind && <Share board={board} row={row}/>}
+      {(row.tpUrl || data?.tpUrl) && <a href={tipicoUrl(row.tpUrl || data.tpUrl,row.player)} target="_blank" rel="noreferrer">Tipico {row.tpLine!=null ? "MAIN · "+row.tpLine : "game"} ↗</a>}
+      {row.kind && !row.archived && <Share board={board} row={row}/>}
     </div>
-    {row.kind && <p>Detected {precise(row.firstAt)} · Last change {precise(row.changedAt)}</p>}
-    {row.kind && !row.model && (board.mobile ? <Capture row={row} done={uploaded}/> : <p>Open this result on a smartphone to attach an original screenshot or screen recording.</p>)}
-    {row.fdGame && <h4>FanDuel main line · Earliest first</h4>}
-    {error || data?.moves.map(m => <Move key={m.key} m={m}/>)}
+    {row.kind && !row.archived && <p>Detected {precise(row.firstAt)} · Last change {precise(row.changedAt)}</p>}
+    {row.kind && !row.archived && !row.model && (board.mobile ? <Capture row={row} done={uploaded}/> : <p>Open this result on a smartphone to attach an original screenshot or screen recording.</p>)}
+    <MarketHistory row={row} board={board} main={data?.timeline}>
+    {data?.timeline?.length>0 && <p>Latest observed: {data.timeline.at(-1).fdLine} · Over {odds(data.timeline.at(-1).over)} · Under {odds(data.timeline.at(-1).under)}</p>}
+    {error || (data?.timeline ?? data?.moves)?.map(m => <Move key={m.key} m={m} now={now}/>)}
+    {data?.timeline?.length===0 && <p>No recorded pre-match quotes.</p>}
+    </MarketHistory>
     {data?.estimates.length > 0 && <><h4>Estimate checks · Adjusted prices</h4>
       <small>Difference = estimate minus the later FanDuel ALT price × 1.07. Positive means the estimate was higher.</small>
       {data.estimates.map((e,i) => <p key={i}>{date(e.predicted_at)} · {e.prediction.side} {e.prediction.fdLine} · Estimated {odds(e.prediction.fair)}
@@ -101,7 +108,11 @@ function Details({ row, board, close, uploaded }) {
 
 export default function Phase2() {
   const [board,setBoard] = useState(null);
-  const [view,setView] = useState(params.get("view") === "moves" ? "moves" : "feed");
+  const [view,setView] = useState(Object.hasOwn(tabs,params.get("view")) ? params.get("view") : "feed");
+  const [filter,setFilter]=useState("all");
+  const [activity,setActivity]=useState("all");
+  const [actionError,setActionError]=useState("");
+  const [pending,setPending]=useState(false);
   const [settings,setSettings] = useState(false);
   const [query,setQuery] = useState(params.get("player") ?? "");
   const [field,setField] = useState("changedAt");
@@ -132,11 +143,18 @@ export default function Phase2() {
   }, [load]);
   useEffect(() => {
     if (view === "history") phase("/history").then(setArchive).catch(e => setError(e.message));
-  }, [view,board?.moves[0]?.key]);
+  }, [view,board?.activity?.[0]?.key]);
   useEffect(() => {
     if (view === "media") phase("/media").then(setFiles).catch(e => setError(e.message));
   }, [view]);
-  useEffect(() => { setLimit(40); }, [view,query,field,direction]);
+  useEffect(() => { setLimit(40); }, [view,query,field,direction,filter,activity]);
+  async function mutate(path,body) {
+    if (pending) return;
+    setPending(true);setActionError("");
+    try { await phase(path,body);await load(); }
+    catch(e) { setActionError(e.message); }
+    finally {setPending(false);}
+  }
   async function hide(r) {
     try { await phase("/hide", { key: r.key, hidden: !r.hidden, changedAt: r.changedAt }); await load(); }
     catch (e) { setError(e.message); }
@@ -146,11 +164,21 @@ export default function Phase2() {
   const rows = board.rows.filter(active);
   const count = k => new Set(rows.filter(r => r.kind === "main" && r[k]).map(r => r[k]+":"+r.playerKey)).size;
   const moves = board.moves.filter(active);
-  const lists = { feed: rows.filter(r => r.relevant && !r.hidden), main: rows.filter(r => r.kind === "main" && !r.hidden),
-    hidden: rows.filter(r => r.hidden), moves, history: archive, media: files };
-  const items = lists[view].filter(r => match(r.snapshot ?? r,query));
-  const quotes = ["feed","main","hidden"].includes(view);
-  if (quotes) items.sort(orderBy(field,direction));
+  const toggle = r=>mutate("/watch",{action:board.watch.some(w=>w.player_key===r.playerKey)?"remove":"add",playerKey:r.playerKey});
+  const star = r=>mutate("/favorites",{action:board.favorites.some(f=>f.bet===r.bet)?"remove":"add",bet:r.bet,key:r.key,changedAt:r.changedAt});
+  const openWatch=(r,name)=>{if (r) setDetail(r); else {setQuery(name);setView("history");}};
+  const categories = { all:rows.filter(r=>r.relevant && !r.hidden),
+    below:rows.filter(r=>!r.hidden && r.equal && !r.relevant && r.value!=null && !r.superseded) };
+  categories.different=categories.all.filter(r=>!r.equal);
+  categories.equal=categories.all.filter(r=>r.equal);
+  const activityList = activity==="publication" ? board.publications.filter(active) : (activity==="movement" ? moves : board.activity.filter(active)).filter(m=>activity==="all" || activity==="movement" || m.type===activity);
+  const allTabs = board.premium ? {...tabs,premium:"Premium"} : tabs;
+  const lists = { feed: categories.all, main: rows.filter(r => r.kind === "main" && !r.hidden),
+    hidden: rows.filter(r => r.hidden), moves:activityList, history: archive, media: files, favorite:board.favorites, watch:board.watch,
+    premium:board.premium?.rows.filter(active) ?? [], accuracy:[] };
+  const items = (view==="feed" ? categories[filter] : lists[view]).filter(r => match(r.snapshot ?? r,query));
+  const quotes = ["feed","main","hidden","premium"].includes(view);
+  if (quotes) items.sort(orderBy(field==="ev" ? "value" : field,direction));
   const latest = moves[0];
   return <section className="p2">
     <div className="p2-line">
@@ -162,19 +190,26 @@ export default function Phase2() {
         <button aria-expanded={settings} onClick={() => setSettings(!settings)}>Alerts & rules</button>
       </div>
     </div>
+    {actionError && <p role="alert" className="p2-red">{actionError}</p>}
     {error && <p className="p2-red" role="alert">Refresh failed · {error}</p>}
     {settings && <Settings board={board} reload={load}/>}
+    <Health data={board.health} now={now}/>
     <div className="p2-summary">
       <div><small>FanDuel players</small><strong>{count("fdGame")}</strong></div>
       <div><small>Tipico players</small><strong>{count("tpGame")}</strong></div>
-      <button onClick={() => setView("moves")} className="p2-latest"><small>Latest FanDuel move ↗</small>
+      <button onClick={() => {setActivity("movement");setView("moves");}} className="p2-latest"><small>Latest FanDuel move ↗</small>
         {latest ? <strong>{latest.player} · {latest.previous} → {latest.fdLine} <span>{signed(latest.lineDiff)}</span> · {elapsed(latest.changedAt,now)} ago</strong>
           : <strong>Watching for line changes</strong>}</button>
     </div>
-    <div className="p2-tabs">{Object.entries(tabs).map(([key,label]) =>
+    <div className="p2-tabs">{Object.entries(allTabs).map(([key,label]) =>
       <button key={key} aria-pressed={view === key} onClick={() => setView(key)}>{label}
-        {!["history","media"].includes(key) && <span>{lists[key].length}</span>}</button>)}</div>
-    <div className="p2-toolbar">
+        {!["history","media","accuracy"].includes(key) && <span>{lists[key].length}</span>}</button>)}</div>
+    {view==="feed" && <div className="p2-filters">
+      {Object.entries(filters).map(([key,title])=><button key={key} aria-pressed={filter===key} onClick={()=>setFilter(key)}>{title} · {categories[key].length}</button>)}
+    </div>}
+    {view==="moves" && <div className="p2-filters">{Object.entries({all:"All activity",publication:"First seen",movement:"Line moves",fdodds:"Odds only"}).map(([key,title])=>
+      <button key={key} aria-pressed={activity===key} onClick={()=>setActivity(key)}>{title}</button>)}</div>}
+    {view!=="accuracy" && <div className="p2-toolbar">
       <input aria-label="Search player or game" placeholder="Search player or game" value={query} onChange={e => setQuery(e.target.value)}/>
       {quotes && <div className="p2-actions">
         <select aria-label="Sort results" value={field} onChange={e => {setField(e.target.value); setDirection(e.target.value === "start" ? 1 : -1);}}>
@@ -182,25 +217,31 @@ export default function Phase2() {
         <button aria-label="Reverse sort" onClick={() => setDirection(-direction)}>{direction > 0 ? "↑" : "↓"}</button>
       </div>}
       <small>{items.length} results · Local time unless marked UTC</small>
-    </div>
+    </div>}
     {quotes && <div className="p2-note">
       {view === "main" ? "Both sides of every main line, including unmatched prices. " : view === "hidden" ?
         "Hidden prices remain monitored and return when either quote changes. " :
-        "Lower Tipico line: Over. Higher: Under. Equal main lines: better Tipico price only. "}
-      {board.confirmed ? "EV is estimated for matching lines only." : "EV pending settlement verification in Alerts & rules."}
+        view==="premium" ? "Premium · Minimum "+board.premium?.rules.minimum+"% · Margin "+board.premium?.rules.margin+"%. " :
+        filter==="below" ? "Outside the regular feed. Save a bet here to track it independently. " :
+        "Lower: Over. Higher: Under. Same line: minimum +"+board.rules.minimum+"% · Margin "+board.rules.margin+"%. "}
+      {board.confirmed ? "EV is estimated for matching lines only." : "* Indicative value only. Settlement rules not verified."}
     </div>}
-    {view === "moves" && <p>Latest 100 pre-match moves for monitored games, newest first. Open History for all changes, including completed games.</p>}
+    {view === "moves" && <p>Recent observed publications, line moves and odds changes, newest first. Open History for the full sequence.</p>}
     {view === "history" && <p>Last recorded main line per player and game. Open History for the complete pre-match sequence.</p>}
     {view === "media" && <p>Private originals linked to your quotes. Use Details on a smartphone to add evidence.</p>}
+    {["favorite","watch"].includes(view) && <p>Enable the item and its notification category in Alerts &amp; rules or Telegram. Favorites track one exact Tipico line. A blank threshold alerts on any change.</p>}
     <div className="p2-list">
-      {!items.length && <div className="p2-empty">{query ? "No matches for this search." : "No " + tabs[view].toLowerCase() + " to show."}
+      {view==="accuracy" && <Accuracy/>}
+      {view!=="accuracy" && !items.length && <div className="p2-empty">{query ? "No matches for this search." : "No " + (allTabs[view] || view).toLowerCase() + " to show."}
         {view === "feed" && !query && <p>Check All main lines for unpaired prices. FanDuel moves do not require Tipico.</p>}</div>}
       {view === "media" ? <Evidence board={board} files={items.slice(0,limit)}/> : items.slice(0,limit).map(r =>
-        quotes ? <Card key={r.key} row={r} board={board} now={now} hide={hide} open={setDetail}/> :
-        <Move key={r.key} m={r} open={setDetail}/>)}
+        view==="watch" ? <WatchRow key={r.player_key} item={r} players={board.players} open={openWatch} mutate={mutate} now={now}/> :
+        view==="favorite" ? <Favorite key={r.bet} item={r} mutate={mutate} now={now} open={setDetail}/> :
+        quotes ? <Card key={r.key} row={r} toggle={toggle} star={star} board={board} now={now} hide={hide} open={setDetail}/> :
+        <Move key={r.key} m={r} now={now} open={setDetail} current={view==="history"} toggle={toggle} watch={board.watch.some(w=>w.player_key===r.playerKey)}/>)}
     </div>
     {items.length > limit && <button className="p2-more" onClick={() => setLimit(limit+40)}>Show more · {items.length-limit} left</button>}
-    {detail && <Details row={detail} board={board} close={() => setDetail(null)}
+    {detail && <Details now={now} row={detail} board={board} close={() => setDetail(null)}
       uploaded={() => {setDetail(null);setQuery("");setView("media");}}/>}
   </section>;
 }

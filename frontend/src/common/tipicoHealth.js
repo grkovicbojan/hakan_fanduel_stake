@@ -9,9 +9,9 @@ export function tipicoHealth(client, now) {
   if (now - Date.parse(end) >= 600_000) return ["off", "No completed round for 10+ min"];
   if (+errors || +pages < +games) return ["off", "Collection errors"];
   if (!+games) return ["wait", "No upcoming games"];
+  if (+absent === +games) return ["wait", "No player sections found"];
   if (/\b[1-9]\d* held snapshots/.test(client.summary)) return ["wait", "Incomplete snapshots held"];
   if (+unparsed) return ["wait", "Unparsed player markets"];
-  if (+absent === +games) return ["wait", "No player sections found"];
   if (!+prices) return ["wait", "No player prices found"];
   if (+absent || +empty) return ["wait", "Partial player coverage"];
   return ["on", "Prices received"];

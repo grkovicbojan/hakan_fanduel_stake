@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { phase } from "./api.js";
 import { american, marketTarget, playerUrl } from "./fanduel.js";
 import { date, odds } from "./tools.js";
 import finder from "../../../../extensions/fanduel/player-finder.js?raw";
@@ -32,12 +33,35 @@ function FinderSetup() {
     </ol>
     <Copy text={finder} label="Copy Safari shortcut code" />
     <details><summary>Review finder code</summary><pre>{finder}</pre></details>
-    <p><strong>Desktop Chrome:</strong> FanDuel extension 1.4.1 or later runs the finder automatically. Reload this page after updating the extension.</p>
+    <p><strong>Desktop Chrome:</strong> FanDuel extension 1.5.0 or later runs the finder automatically. Reload this page after updating the extension.</p>
     <p>The finder only opens market controls and scrolls. It never selects odds or places a bet. Wait for its temporary notice to disappear before capturing an original.</p>
   </details>;
 }
 
-export function PlayerFinder({ row, prices }) {
+function RosterLink({row,admin,profile}) {
+  const [url,setUrl]=useState(profile);
+  const [draft,setDraft]=useState(profile ?? "");
+  const [note,setNote]=useState("");
+  useEffect(()=>{setUrl(profile);setDraft(profile ?? "");},[profile]);
+  async function save() {
+    try {
+      const result=await phase("/profile",{key:row.playerKey,url:draft.trim()});
+      setUrl(result.profile);setNote(result.profile ? "Link saved." : "Link removed.");
+    } catch(e) {setNote(e.message);}
+  }
+  return <>
+    {url && <p><a href={url} target="_blank" rel="noopener noreferrer">Open {row.player} · Player Props ↗</a>
+      <small>Player page for the next game, not a guaranteed match to this historical line.</small></p>}
+    {admin && <details><summary>Manage official player link</summary>
+      <p>Use the FanDuel NBA Player Props URL for this player. Leave it blank to remove the link for all users.</p>
+      <div className="row"><input aria-label="Official player page" type="url" value={draft} onChange={e=>setDraft(e.target.value)}/>
+        <button type="button" onClick={save}>Save link</button></div>
+      {note && <small role="status">{note}</small>}
+    </details>}
+  </>;
+}
+
+export function PlayerFinder({ row, prices, admin, profile }) {
   const [version, setVersion] = useState(() => document.documentElement.dataset.fdFinder);
   useEffect(() => {
     const check = () => setVersion(document.documentElement.dataset.fdFinder);
@@ -76,7 +100,8 @@ export function PlayerFinder({ row, prices }) {
       {row.fdUrl && <a href={row.fdUrl} target="_blank" rel="noopener noreferrer">Game page ↗</a>}
     </div>
     {href && <p className="small">{version ? "Chrome finder " + version + " detected in this browser." :
-      "Chrome finder 1.4.1+ not detected here. Use manual search or set up the helper below."}</p>}
+      "Open the link first. If the market is collapsed, expand it or use the optional helper below."}</p>}
+    <RosterLink row={row} admin={admin} profile={profile}/>
     {href && <FinderSetup />}
     {prices?.length > 0 && <details className="fd-book">
       <summary>All FanDuel lines for {row.player} · {prices.length}</summary>

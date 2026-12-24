@@ -2,6 +2,26 @@ export const schema = `
 CREATE TABLE IF NOT EXISTS p2_games (
   game_id text PRIMARY KEY, monitored boolean NOT NULL DEFAULT true, starts timestamptz, live_at timestamptz
 );
+ALTER TABLE p2_games ADD COLUMN IF NOT EXISTS pre_until timestamptz;
+CREATE TABLE IF NOT EXISTS p2_profiles (player_key text PRIMARY KEY, url text);
+CREATE TABLE IF NOT EXISTS p2_preferences (
+  account text PRIMARY KEY, margin float8 NOT NULL DEFAULT 7, minimum float8 NOT NULL DEFAULT 2
+);
+CREATE TABLE IF NOT EXISTS p2_favorites (
+  account text NOT NULL, bet text NOT NULL, snapshot jsonb NOT NULL, added_at timestamptz NOT NULL DEFAULT now(),
+  alerts boolean NOT NULL DEFAULT false, threshold float8, PRIMARY KEY(account,bet)
+);
+CREATE TABLE IF NOT EXISTS p2_watch (
+  account text NOT NULL, player_key text NOT NULL, player text NOT NULL, added_at timestamptz NOT NULL DEFAULT now(),
+  alerts boolean NOT NULL DEFAULT false, PRIMARY KEY(account, player_key)
+);
+ALTER TABLE p2_watch ADD COLUMN IF NOT EXISTS markets text[] NOT NULL DEFAULT '{main}';
+CREATE INDEX IF NOT EXISTS p2_odds_player ON line_odds_history(game_id,player_key,at,id)
+  WHERE book='fanduel' AND market='points' AND source='main';
+CREATE INDEX IF NOT EXISTS p2_odds_latest ON line_odds_history(book,at DESC)
+  WHERE market='points' AND source='main' AND event='change';
+CREATE INDEX IF NOT EXISTS p2_lines_latest ON line_mainline_history(book,at DESC)
+  WHERE market='points';
 CREATE TABLE IF NOT EXISTS p2_results (
   key text PRIMARY KEY, data jsonb NOT NULL, first_at timestamptz NOT NULL,
   changed_at timestamptz NOT NULL, available_at timestamptz NOT NULL, active boolean NOT NULL

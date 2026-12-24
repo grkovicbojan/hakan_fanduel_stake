@@ -1,3 +1,6 @@
+import { upcomingFixtures } from "./fixtures.js";
+import { extractFanduelSportbookMatches } from "./extractors/fanduel.js";
+import { isFanduelSportsbook } from "./extractors/common.js";
 import { isStakeHostUrl } from "./lib/stakeHosts.js";
 import { getPendingMatchIds, getUniqueMatchUrlsForWebsite } from './db/matchRepo.js';
 import { getMatchWebsiteInfosByWebsite } from './db/matchWebsiteRepo.js';
@@ -41,10 +44,25 @@ export async function startScheduler(queue, workerCount) {
 // Only Sportsbook knows which jobs to schedule and which sites use the server
 // API instead of a browser. The collector shares the same snapshot with Tipico.
 export function sportsbookIngest(queue) {
-  return async (type, url) => {
+  return async (type, url, data) => {
     if (type === 'S') {
       queue.push({ type: TaskTypes.EXTRACT_SUB_WEBSITE, note: url });
       return;
+    }
+    // Never derive FanDuel coverage from match_infos: another bookmaker
+    // can drop a pairing while the FanDuel event is still open.
+    if (type === 'M' && isFanduelSportsbook(url) && /\/navigation\/nba\/?$/.test(new URL(url).pathname)) {
+      const current = extractFanduelSportbookMatches(data ?? "",url);
+      if (current.length) {
+        const fixtures = await upcomingFixtures(current);
+        queue.push({type:TaskTypes.EXTRACT_MAIN_WEBSITE,note:url,fixtures});
+        return fixtures.map(r=>r.matchUrl);
+      }
+      // A blank navigation response must not close every existing tab.
+      const saved = await getMatchWebsiteInfosByWebsite(url);
+      const fixtures = await upcomingFixtures(saved.map(r=>({matchUrl:r.url,
+        startTime:Math.abs(r.start_time-r.timestamp)>2000 ? r.start_time?.toISOString() : null})));
+      return fixtures.map(r=>r.matchUrl);
     }
     if (type === 'M') queue.push({ type: TaskTypes.EXTRACT_MAIN_WEBSITE, note: url });
     const urls = [];

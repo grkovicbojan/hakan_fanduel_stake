@@ -137,3 +137,57 @@
   .fd-ladder>div {font-size:12px}
   .fd-finder .fd-open {width:100%;text-align:center}
 }
+
+.p2-health,.p2-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.p2-health details {background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 16px;min-width:0}
+.p2-health summary {cursor:pointer;font-size:13px}
+.p2-health summary span {font-size:12px;margin-left:9px;font-weight:600}
+.p2-health summary small {margin-top:4px}
+.p2-warn {color:#975000}
+.p2-held {padding:9px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.p2 button.p2-latest,.p2 button.p2-latest:hover {background:#fff;border:1px solid var(--line);color:#122849}
+.p2 button.p2-latest:hover {border-color:#8daee3}
+.p2 button.p2-latest small,.p2 button.p2-latest span {color:#2854a6}
+.p2 .p2-same {color:#006852;background:#e2f7f1}
+.p2-filters {display:flex;flex-wrap:wrap;gap:5px;margin-top:12px}
+.p2-filters button {padding:6px 10px;font-size:12px;height:auto;box-shadow:none}
+.p2-filters button[aria-pressed=true],.p2-actions button[aria-pressed=true] {background:#eef4ff;border-color:#92afe3;color:#154ac9}
+.p2-rules {border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:14px}
+.p2-fields label {font-weight:600;font-size:12px}
+.p2-fields input {width:100%;margin:5px 0 10px}
+.p2-tracked {padding:16px 20px}
+.p2-tracked .p2-line {margin:0 0 8px}
+.p2-tracked form {margin-top:12px}
+.p2-tracked input[type=number] {width:120px}
+.p2-result .p2-actions {max-width:196px;justify-content:flex-end;gap:5px}
+.p2-result .p2-actions button {font-size:12px;padding:0 10px}
+.p2-move {grid-template-columns:1.2fr 1.5fr 1fr auto}
+.p2-dialog .p2-move {grid-template-columns:1fr 1fr}
+.p2-dialog .p2-move>div:first-child {display:block;grid-column:1/-1}
+.p2-dialog .p2-move>div:first-child>:not(.p2-tags) {display:none}
+@media(max-width:760px) {
+  .p2-health {gap:6px}
+  .p2-health details {padding:10px}
+  .p2-health summary span {display:block;margin:3px 0}
+  .p2-health details[open] {grid-column:1/-1}
+  .p2-move,.p2-dialog .p2-move {grid-template-columns:minmax(0,1fr)}
+  .p2-move .p2-actions button {flex:1}
+  .p2-tracked {padding:12px}
+  .p2-result .p2-actions {max-width:none}
+  .p2-result .p2-actions button {flex:1 1 40%;min-height:38px}
+  .p2-fields {gap:6px}
+  .p2 input[type=number] {font-size:16px}
+}
+
+.p2-telegram {padding-bottom:18px;margin-bottom:16px;border-bottom:1px solid var(--line)}
+.p2-telegram .bot-options {margin:14px 0}
+.p2-telegram label {display:flex;align-items:center;gap:5px}
+.p2-telegram input {flex-shrink:0}
+
+.p2-market-event {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 14px;padding:10px 0;border-top:1px solid var(--line);font-size:13px}
+.p2-market-history select {margin:7px 0}
+.p2-market-history .p2-filters {margin-bottom:8px}
+.p2-market-history .p2-filters button {height:auto}
+.p2-tracked .p2-filters {margin-bottom:6px}
+.p2 .p2-filters button[aria-pressed=true]:disabled {opacity:1}
+@media(max-width:580px){.p2-market-event small{flex-basis:100%}.p2-market-history .p2-filters button {padding:7px}}

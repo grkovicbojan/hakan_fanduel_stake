@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "FanDuel Sportsbook extension (Fanduel Comparing)",
-  "version": "1.4.1",
+  "version": "1.5.1",
   "description": "Opens FanDuel's NBA pages and sends their odds to the Fanduel Comparing server.",
   "permissions": [
     "storage",

@@ -4,6 +4,9 @@ const user = name => '/api/admin/users/' + encodeURIComponent(name);
 const telegram = name => '/api/admin/telegram' + (name ? '/' + encodeURIComponent(name) : '');
 const clients = '/fanduel-api/ext/clients';
 export const api = {
+  groupMember: body => call('POST','/api/admin/telegram/~premium/member',body),
+  premiumMembers: () => call('GET','/api/admin/telegram-access'),
+  premiumGrant: (name,enabled) => call('PUT','/api/admin/telegram-access/'+encodeURIComponent(name),{enabled}),
   users: () => call('GET', '/api/admin/users'),
   saveUser: (name, body) => call('PUT', user(name), body),
   logOutUser: name => call('POST', user(name) + '/logout'),

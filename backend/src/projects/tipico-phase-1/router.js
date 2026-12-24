@@ -1,4 +1,6 @@
 import express from "express";
+import { pool } from "../../common/db/pool.js";
+import { fixturesByBook } from "../../common/lines/fixtures.js";
 import { compareMainLines } from "./compare.js";
 import {
   activeLines, bookStatus, mainlineHistory, mainlineSummary, recentMainlines, stakeStartTimes, startTimes
@@ -11,7 +13,13 @@ export function createLinesRouter() {
   const router = express.Router();
   router.get("/status", async (req, res, next) => {
     try {
-      res.json({ reference: REFERENCE, books: await bookStatus(), now: new Date().toISOString() });
+      const books=await bookStatus();
+      const {rows:reviews}=await pool.query(`SELECT DISTINCT ON (r.game_id,r.player_key) g.game_name,
+        r.at,r.reference_line,r.quotes->0->>'line' as observed,r.player_key
+        FROM line_reviews r JOIN line_games g USING(book,game_id) JOIN line_scans s USING(book,game_id)
+        WHERE r.at>=now()-interval '10 minutes' AND s.state='quarantined' AND s.attempted_at=r.at
+        ORDER BY r.game_id,r.player_key,r.at DESC`);
+      res.json({ reference: REFERENCE, books, reviews, now: new Date().toISOString() });
     } catch (error) {
       next(error);
     }
@@ -22,26 +30,20 @@ export function createLinesRouter() {
       const book = String(req.query.book || "tipico");
       if (!BOOKS.includes(book)) return res.status(400).json({ message: `Unknown book. Use one of: ${BOOKS.join(", ")}` });
       const lines = await activeLines();
-      const byGame = new Map();
       const now = Date.now();
-      for (const row of lines) {
-        if (row.book !== REFERENCE && row.book !== book) continue;
-        if (row.market !== "points" || row.source !== "main") continue;
-        if (row.start_time && new Date(row.start_time).getTime() <= now) continue;
-        const game = byGame.get(row.teams_key) ?? { fd: [], other: [] };
-        (row.book === REFERENCE ? game.fd : game.other).push(row);
-        byGame.set(row.teams_key, game);
-      }
-      // Team names alone cannot distinguish two active fixtures involving the same teams.
-      const oneGame = (rows) => rows.length && rows.every((r) => r.game_id === rows[0].game_id);
-      const games = [...byGame].filter(([, g]) => oneGame(g.fd) && oneGame(g.other));
+      const upcoming = lines.filter(row => {
+        const start = row.start_time ?? row.scheduled;
+        return !start || +new Date(start)>now || row.pre_until>now;
+      });
+      const groups = fixturesByBook(upcoming,{reference:REFERENCE,comparison:book});
+      const games = [...groups].filter(([,g])=>g.paired);
       const starts = await stakeStartTimes(games.map(([key]) => key));
-      const mains = await mainlineSummary(REFERENCE, games.map(([, g]) => g.fd[0].game_id));
+      const mains = await mainlineSummary(REFERENCE, games.map(([, g]) => g.reference[0].game_id));
       const out = [];
       for (const [key, game] of games) {
-        const start = starts.get(key) ?? game.other[0].start_time ?? null;
-        if (start && new Date(start).getTime() <= now) continue;
-        for (const { fd, other, lineDiff, oddsDiff } of compareMainLines(game.fd, game.other)) {
+        const start = game.reference[0].start_time ?? game.reference[0].scheduled ?? starts.get(key) ?? game.comparison[0].start_time ?? null;
+        if (start && +new Date(start) <= now && !(game.reference[0].pre_until > now)) continue;
+        for (const { fd, other, lineDiff, oddsDiff } of compareMainLines(game.reference, game.comparison)) {
           const m = mains.get(`${fd.game_id}|${fd.player_key}`);
           out.push({
             game: fd.game_name,
@@ -89,7 +91,7 @@ export function createLinesRouter() {
         rows: rows.map((r) => ({
           game: r.game_name,
           fdGameId: r.game_id,
-          startTime: starts.get(r.teams_key) ?? null,
+          startTime: r.fixture_start ?? starts.get(r.teams_key) ?? null,
           player: r.player_name,
           playerKey: r.player_key,
           openingLine: r.first_line,

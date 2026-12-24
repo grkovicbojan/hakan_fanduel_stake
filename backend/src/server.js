@@ -11,6 +11,7 @@ import { env } from './common/config/env.js';
 import { openDb } from './common/db/portal.js';
 import { pool } from './common/db/pool.js';
 import { logger } from './common/lib/logger.js';
+import { startGameClock } from "./common/lines/gameClock.js";
 import { ensureLineSchema } from './common/lines/store.js';
 import { createCollectorApp } from './common/collectors/app.js';
 import { createExtensionRouter, ensureExtensionSchema } from './common/extensions/router.js';
@@ -24,11 +25,12 @@ import { TaskQueue } from './projects/sportsbook/orchestrator/taskQueue.js';
 import { createLinesRouter } from './projects/tipico-phase-1/router.js';
 import { phase2Router } from './projects/tipico-phase-2/router.js';
 import { Monitor } from './projects/tipico-phase-2/monitor.js';
+import { clearPrivateState } from './projects/tipico-phase-2/personal.js';
 import { AccountBots } from './projects/tipico-phase-2/accountBots.js';
 import { dispatch } from './projects/tipico-phase-2/notify.js';
 
 export async function createApp({ config, db, fetchImpl, telegramFetch, monitor, queue = new TaskQueue() }) {
-  const users = new Users(db);
+  const users = new Users(db, clearPrivateState);
   const admin = config.login ? config.login.user || 'admin' : 'local';
   const pushAccess = async accounts => {
     const permitted = new Set(await users.pushRecipients(accounts));
@@ -106,6 +108,7 @@ export async function startServer(config = loadConfig()) {
   run('Shared line tables', ensureLineSchema);
   run('Extension status', ensureExtensionSchema);
   run('Phase 2 monitor', () => phase2.start());
+  const stopClock = !config.mock && process.env.NBA_SCOREBOARD !== '0' ? startGameClock(phase2) : null;
   const stopWorkers = await startScheduler(queue, Math.max(1, env.cthreadCount));
   const stop = async () => {
     if (stopping) return;
@@ -115,6 +118,7 @@ export async function startServer(config = loadConfig()) {
       server.close();
       server.closeAllConnections();
     }
+    await stopClock?.();
     await Promise.all([phase2.stop(), stopWorkers(), betburger.stop()]);
     await Promise.all([pool.end(), db.end()]);
   };

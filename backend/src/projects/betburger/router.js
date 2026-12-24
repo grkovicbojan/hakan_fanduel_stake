@@ -86,7 +86,8 @@ export function betburgerRouter({ db, store, poller, config, clock }) {
   }));
 
   r.post('/polling', route(async (req, res) => {
-    await poller.setRunning(Boolean(req.body?.running));
+    if (typeof req.body?.running !== 'boolean') throw new UserError('Expected a polling state');
+    await poller.setRunning(req.body.running);
     res.json({ running: poller.running });
   }));
 
@@ -96,6 +97,7 @@ export function betburgerRouter({ db, store, poller, config, clock }) {
 
   r.put('/settings', route(async (req, res) => {
     // Check both before saving either.
+    if (!req.body?.feeds && !req.body?.budget) throw new UserError("Provide feeds or a budget.");
     const budget = req.body?.budget && userError(validateBudget)(req.body.budget);
     const feeds = req.body?.feeds && userError(validateFeeds)(req.body.feeds);
     if (budget) await poller.setBudget(budget);
@@ -120,7 +122,7 @@ export function betburgerRouter({ db, store, poller, config, clock }) {
       if (!Number.isFinite(t)) throw new UserError('around must be a millisecond timestamp');
       where.push(`first_seen_ms <= ${arg(t + w)} AND last_seen_ms >= ${arg(t - w)}`);
     }
-    const limit = Math.min(Math.max(Number(req.query.limit) || 300, 1), 2000);
+    const limit = Math.min(Math.max(Math.trunc(Number(req.query.limit)) || 300, 1), 2000);
     const rows = await all(db, `SELECT * FROM opportunities ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
       ORDER BY ${open ? 'percent_last DESC' : 'last_seen_ms DESC'} LIMIT ${arg(limit)}`, args);
     res.json({ items: rows.map(oppView) });

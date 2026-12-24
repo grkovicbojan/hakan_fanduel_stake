@@ -1,5 +1,6 @@
 // Compare posted full-game Player Points main lines for one fixture.
 // Never infer a missing side or select a line based on its odds.
+import { comparableMains, validPrice, sameFixture } from "../../common/lines/quality.js";
 import { matchPlayerKeys } from "../../common/lines/normalize.js";
 
 function mainMarkets(rows) {
@@ -12,6 +13,7 @@ function mainMarkets(rows) {
     const player = players.get(key);
     // If the feed has conflicting main thresholds, don't cross-join the alternatives.
     if (player.line !== row.line) player.ambiguous = true;
+    if (player.sides.has(row.side) && player.sides.get(row.side).odds !== row.odds) player.ambiguous = true;
     player.sides.set(row.side, row);
   }
   return players;
@@ -33,7 +35,9 @@ export function compareMainLines(fdRows, tipicoRows) {
     const side = lineDiff < 0 ? "over" : "under";
     const fdRow = player.sides.get(side);
     const otherRow = other.sides.get(side);
-    if (!fdRow || !otherRow) continue;
+    if (!fdRow || !otherRow || !validPrice(fdRow.odds) || !validPrice(otherRow.odds) ||
+        !comparableMains(fdRow.line,otherRow.line) ||
+        !sameFixture(fdRow.start_time ?? fdRow.scheduled,otherRow.start_time)) continue;
     results.push({ fd: fdRow, other: otherRow, lineDiff, oddsDiff: otherRow.odds - fdRow.odds });
   }
   return results;

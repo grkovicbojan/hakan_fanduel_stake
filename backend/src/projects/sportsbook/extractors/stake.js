@@ -22,17 +22,17 @@ function nbaFixtureUrlFromSlug(slug) {
 
 export async function extractStakeSportbookMatches(websiteUrl) {
   const site = await findWebsiteByUrlAny(websiteUrl);
-  if (!site || Number(site.scrape_type) !== 1) return [];
+  if (!site || Number(site.scrape_type) !== 1) return null;
   const apiKey = resolveStakeApiKeyFromWebsite(site, env.stakeOddsApiKey);
   if (!apiKey) {
     logger.warn("Stake fixtures list: no API key", { websiteUrl });
-    return [];
+    return null;
   }
   try {
     const data = await fetchStakeOddsJson(FIXTURES_PATH, apiKey);
     if (!Array.isArray(data?.fixtures)) {
       logger.error("Stake odds-data: no fixtures array");
-      return [];
+      return null;
     }
     return data.fixtures.map((item) => ({
       matchName: normalizeFinalMatchName(item.name),
@@ -41,7 +41,7 @@ export async function extractStakeSportbookMatches(websiteUrl) {
     }));
   } catch (error) {
     logger.error("Stake fixtures list failed", { error: error.message });
-    return [];
+    return null;
   }
 }
 
@@ -49,19 +49,19 @@ export async function extractStakeSportbookDetails(websiteUrl) {
   const slug = stakeSlugFromPageUrl(websiteUrl);
   if (!slug) {
     logger.warn("EXTRACT_SUB stake: could not parse slug from URL.", { websiteUrl });
-    return [];
+    return null;
   }
   const site = await resolveStakeWebsiteRowForFixture(websiteUrl);
   if (!site) {
     logger.warn("EXTRACT_SUB stake: no website_infos row for this fixture.", { websiteUrl });
-    return [];
+    return null;
   }
   if (Number(site.scrape_type) !== 1) {
     logger.warn("EXTRACT_SUB stake: scrape_type is not API (1); skipping odds-data fetch.", {
       websiteUrl,
       websiteId: site.id
     });
-    return [];
+    return null;
   }
   const apiKey = resolveStakeApiKeyFromWebsite(site, env.stakeOddsApiKey);
   if (!apiKey) {
@@ -74,7 +74,7 @@ export async function extractStakeSportbookDetails(websiteUrl) {
       message: "Missing Stake Odds Data API key for this website row.",
       url: websiteUrl
     });
-    return [];
+    return null;
   }
   try {
     const payload = await fetchStakeFixturePayload(slug, apiKey);
@@ -82,7 +82,7 @@ export async function extractStakeSportbookDetails(websiteUrl) {
   } catch (error) {
     logger.error("EXTRACT_SUB stake odds-data failed", { websiteUrl, slug, error: error.message });
     await insertAlert({ type: "stake_odds_data_error", message: error.message, url: websiteUrl });
-    return [];
+    return null;
   }
 }
 
@@ -130,10 +130,10 @@ function headers(apiKey) {
 export async function fetchStakeOddsJson(path, apiKey) {
   const base = (process.env.STAKE_ODDS_DATA_BASE || DEFAULT_BASE).replace(/\/+$/, "");
   const url = `${base}${path.startsWith("/") ? path : `/${path}`}`;
-  const res = await fetch(url, { headers: headers(apiKey) });
+  const res = await fetch(url, { headers: headers(apiKey), redirect:"error", signal:AbortSignal.timeout(15000) });
   const text = await res.text();
   if (!res.ok) {
-    const err = new Error(`Stake odds-data HTTP ${res.status}: ${text.slice(0, 200)}`);
+    const err = new Error(`Stake odds-data HTTP ${res.status}`);
     err.status = res.status;
     throw err;
   }
@@ -178,14 +178,19 @@ export function stakeSlugFromPageUrl(pageUrl) {
       "points+assists": "Points+Assists",
       "points+rebounds": "Points+Rebounds",
       "points+assists+rebounds": "Points+Rebounds+Assists",
+      "points+rebounds+assists": "Points+Rebounds+Assists",
+      "rebounds+assists": "Rebounds+Assists",
       "assists+rebounds": "Rebounds+Assists"
     };
-    return map[key] || null;
+    return Object.hasOwn(map,key) ? map[key] : null;
   }
   
-  const SWISH_MARKET_SKIP =
-    /first|scorer|quarter|half|^fg|^ft|^two|^three|attempted|double|triple|free|turnover|match|team|steals\+blocks|rebounds\+assists|points\+rebounds\+assists/i;
-  
+  // marketTypeFromSwishName is the allowlist. A broad /^three/ skip also
+  // discarded the supported threesmade market.
+  function closed(item) {
+    return !item || item.active===false || /^(closed|inactive|suspended|settled|disabled|locked)$/i.test(item.status ?? "");
+  }
+
   /**
    * @typedef {{ fixture?: object, groups?: object[], swishMarkets?: object }} StakeFixturePayload
    */
@@ -210,14 +215,16 @@ export function stakeSlugFromPageUrl(pageUrl) {
     for (const group of Array.isArray(payload.groups) ? payload.groups : []) {
       const markets = Array.isArray(group?.markets) ? group.markets.flat() : [];
       for (const m of markets) {
-        if (m?.name !== "Total (Incl. Overtime)" || m.status !== "active" || seenMarkets.has(m.id)) continue;
-        seenMarkets.add(m.id);
+        if (m?.name !== "Total (Incl. Overtime)" || m.status !== "active" || closed(m)) continue;
+        const marketId = m.id ?? m.specifiers;
+        if (seenMarkets.has(marketId)) continue;
+        seenMarkets.add(marketId);
         const line = Number(String(m.specifiers || "").match(/^total=([\d.]+)$/)?.[1]);
         if (!Number.isFinite(line)) continue;
         for (const o of Array.isArray(m.outcomes) ? m.outcomes : []) {
           const side = /^over\b/i.test(o?.name) ? "Over" : /^under\b/i.test(o?.name) ? "Under" : "";
           const odd = Number(o?.odds);
-          if (!side || o.active === false || !Number.isFinite(odd) || odd <= 1) continue;
+          if (!side || closed(o) || !Number.isFinite(odd) || odd <= 1) continue;
           out.push({ url, category: `AlternateTotalPoints-${side}-${formatLineNumber(line)}+Points:AlternateTotalPoints`, value: odd });
         }
       }
@@ -230,7 +237,7 @@ export function stakeSlugFromPageUrl(pageUrl) {
     for (const row of props) {
       if (!row || typeof row !== "object") continue;
       const marketName = String(row.marketName || "");
-      if (!marketName || SWISH_MARKET_SKIP.test(marketName)) continue;
+      if (!marketName || closed(row)) continue;
       const base = marketTypeFromSwishName(marketName);
       if (!base) continue;
   
@@ -240,8 +247,8 @@ export function stakeSlugFromPageUrl(pageUrl) {
       const outcomes = Array.isArray(row.outcomes) ? row.outcomes : [];
       for (const o of outcomes) {
         if (!o || typeof o !== "object") continue;
-        const line = o.line;
-        if (line == null || Number.isNaN(Number(line))) continue;
+        const line = o?.line;
+        if (closed(o) || line == null || !/^\d+(?:\.\d+)?$/.test(String(line).trim()) || !Number.isFinite(Number(line))) continue;
         const lineStr = formatLineNumber(Number(line));
         const marketType = `${base}`;
         const pushOutcome = (side, oddValue) => {
