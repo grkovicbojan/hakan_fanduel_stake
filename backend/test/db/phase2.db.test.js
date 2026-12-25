@@ -224,7 +224,12 @@ test("11: actual live marker stops both sides and alerts but preserves pre-match
   assert.deepEqual((await json("/history?game=fanduel&player=dylanharper")).prices,[]);
   assert.equal(sent.length,before);
   assert.deepEqual((await json("/history?game=fanduel&player=dylanharper")).moves,old);
-  assert.equal((await json("/history"))[0].fdLine,16.5);
+  const archive=await json("/history");
+  assert.equal(archive[0].fdLine,16.5);
+  const page=await json("/history?limit=1&q=hArPeR");
+  assert.deepEqual(page.items,[archive[0]]);
+  assert.equal(page.total,archive.filter(r=>r.player.toLowerCase().includes("harper")).length);
+  assert.deepEqual(await json("/history?limit=40&q=%25"),{items:[],total:0});
 });
 
 test("11: distinguish synthetic timestamps from real published tip-off; do not cross rematches",async () => {

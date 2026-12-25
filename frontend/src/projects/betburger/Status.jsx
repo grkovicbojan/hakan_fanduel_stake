@@ -108,8 +108,8 @@ export default function Status({ status, refresh }) {
       <section className="card">
         <h2>Data</h2>
         <p>
-          {int(status.db.polls)} requests · {int(status.db.opportunities)} opportunities · {int(status.db.spotChecks)} spot checks ·
-          database {bytes(status.db.bytes)} · first request {utc(status.db.firstPollMs)}
+          {status.db ? <>{int(status.db.polls)} requests · {int(status.db.opportunities)} opportunities · {int(status.db.spotChecks)} spot checks ·
+          database {bytes(status.db.bytes)} · first request {utc(status.db.firstPollMs)} · Updated every 30s</> : "Reading database totals…"}
         </p>
       </section>
 

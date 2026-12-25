@@ -2,7 +2,7 @@ import { ConfirmationProvider } from './Confirmation.jsx';
 import { DeviceMenu } from './Session.jsx';
 import { call } from './http.js';
 import { useEffect, useRef, useState } from 'react';
-import { adminExtensions, adminUsers, canAccess, pagePath, projectById, projects } from '../../../shared/projects.mjs';
+import { adminPages, adminUsers, adminExtensions, canAccess, pagePath, projectById, projects } from '../../../shared/projects.mjs';
 import './workspace.css';
 
 const icons = {
@@ -11,6 +11,9 @@ const icons = {
   users: <><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1a6 5 0 0 1 6-5h2a6 5 0 0 1 6 5v1M16 5a3.5 3.5 0 0 1 0 6.5M18 14.5c2.5.6 4 2.2 4 5"/></>,
   extension: <path d="M4 4h6a3 3 0 1 1 6 0h4v6a3 3 0 1 1 0 6v4h-6a3 3 0 1 0-6 0H4v-5a3 3 0 1 0 0-6Z"/>,
   arrow: <path d="M4 12h16m-6-6 6 6-6 6"/>,
+  telegram: <path d="m3 11 18-8-4 18-6-5-4 3 1-6 9-6-10 5Z"/>,
+  whatsapp: <path d="M4 17a10 10 0 1 1 4 4l-5 1 1-5ZM8 7c-3 4 4 11 8 9l1-2-3-1-1 1-3-3 1-1-1-3Z"/>,
+  history: <path d="M3 11a9 9 0 1 1 3 8M3 5v6h6m3-4v6l4 2"/>,
   down: <path d="m6 9 6 6 6-6" />,
   betburger: <><path d="M8 5 2 12l6 7M16 5l6 7-6 7M14 3l-4 18"/></>,
   'fanduel-sportsbook': <><path d="M3 7h18l-4-4m4 14H3l4 4M19 11v2M5 11v2"/></>,
@@ -55,10 +58,13 @@ function Header({ me, active, allowed, path }) {
     <a className="ws-brand" href="/"><span><Icon name="logo" size={23}/></span>Odds Monitor</a>
     {path !== '/' && <ProjectMenu active={active} allowed={allowed}/>}
     <div className="ws-account">
-      {me.isAdmin && <>
-        <a href={adminUsers} aria-current={path === adminUsers ? 'page' : undefined}><Icon name="users"/>Users</a>
-        <a href={adminExtensions} aria-current={path === adminExtensions ? 'page' : undefined}><Icon name="extension"/>Extensions</a>
-      </>}
+      {me.isAdmin && <nav className="ws-admin" aria-label="Administration">
+        {Object.entries(adminPages).map(([url,title])=>
+          <a key={url} href={url} aria-current={path === url ? 'page' : undefined}>
+            <Icon name={url===adminUsers ? 'users' : url===adminExtensions ? 'extension' : title==='Notification History' ? 'history' : title.toLowerCase()}/>
+            {title}
+          </a>)}
+      </nav>}
       <DeviceMenu me={me}/>
     </div>
   </header>;
@@ -118,7 +124,7 @@ export function Workspace({ project, adminOnly = false, children }) {
   }, [adminOnly, project]);
   const active = projectById[project];
   useEffect(() => {
-    const title = active?.label ?? (path === adminUsers ? 'Users' : path === adminExtensions ? 'Extensions' : 'Projects');
+    const title = active?.label ?? adminPages[path] ?? 'Projects';
     document.title = title + ' | Odds Monitor';
   }, [active, path]);
   if (!me) return <main className="ws-loading" role="status">{error ?

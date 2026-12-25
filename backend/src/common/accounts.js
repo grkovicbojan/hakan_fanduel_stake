@@ -27,6 +27,9 @@ export function accountRouter({ users, config, bots }) {
     if (config.login?.user && name === config.login.user.toLowerCase()) throw new UserError('That name is the admin login from .env.');
     res.json(await users.save(name, { pages: req.body?.pages, password: req.body?.password }));
   }));
+  r.put('/admin/users/:name/channels', adminRoute(async (req,res) => {
+    res.json(await users.setChannels(req.params.name, req.body));
+  }));
   r.post('/admin/users/:name/logout', adminRoute(async (req, res) => {
     const ended = await users.endSessions(req.params.name);
     users.notifyEnded(ended);
@@ -39,7 +42,7 @@ export function accountRouter({ users, config, bots }) {
 
   // The unnamed route is the administrator's own bot, not a shared fallback.
   const botRoutes = ['/admin/telegram', '/admin/telegram/:name'];
-  r.use('/admin/telegram', (req, res, next) => {
+  r.use('/admin', (req, res, next) => {
     res.set('Cache-Control', 'private, no-store');
     if (!req.user?.isAdmin) return res.sendStatus(403);
     next();
@@ -50,8 +53,18 @@ export function accountRouter({ users, config, bots }) {
   r.put('/admin/telegram-access/:name', adminRoute(async (req,res) => {
     res.set("Cache-Control","private, no-store").json(await bots.grant(req.params.name, req.body?.enabled));
   }));
-  r.post('/admin/telegram/~premium/member',adminRoute(async(req,res)=>{
-    res.json(await bots.groupMember(req.body));
+  r.get('/admin/destinations', adminRoute(async (req,res) => res.json(await bots.inventory())));
+  r.get('/admin/whatsapp', adminRoute(async (req,res) => res.json(await bots.whatsapp.list())));
+  r.put('/admin/whatsapp/:id', adminRoute(async (req,res) => res.json(await bots.whatsapp.update(req.params.id,req.body ?? {}))));
+  r.delete('/admin/whatsapp/:id', adminRoute(async (req,res) => res.json(await bots.whatsapp.update(req.params.id))));
+  r.get('/admin/notifications', adminRoute(async (req,res) => res.json(await bots.history.list(req.query))));
+  r.post('/admin/notifications/:id/retry', adminRoute(async (req,res) => {
+    if (req.body?.confirmed !== true) throw new UserError('Confirm the retry first.');
+    await bots.retry(req.params.id);
+    res.json({sent:true});
+  }));
+  r.post('/admin/telegram/:name/member',adminRoute(async(req,res)=>{
+    res.json(await bots.groupMember(req.body,req.params.name));
   }));
   r.get(botRoutes, adminRoute(async (req, res) => {
     res.json(await bots.settings(req.params.name));
@@ -67,7 +80,7 @@ export function accountRouter({ users, config, bots }) {
   }));
   r.post(botRoutes.map(path => path + '/test'), adminRoute(async (req, res) => {
     if (req.body?.confirmed !== true) throw new UserError('Confirm the test message first.');
-    await bots.deliver(req.params.name, 'Odds Monitor · Tipico – FanDuel · Phase 2\nTelegram test message. No action required.');
+    await bots.deliver(req.params.name, 'Odds Monitor\nTelegram test message. No action required.');
     res.json({ sent: true });
   }));
 

@@ -3,7 +3,6 @@ import { useConfirmation } from './Confirmation.jsx';
 import { api } from './adminApi.js';
 import { PHASE2 } from '../../../shared/projects.mjs';
 import { Icon } from './Workspace.jsx';
-import TelegramDialog from './TelegramDialog.jsx';
 import DataTable from './DataTable.jsx';
 import { utc } from './format.js';
 
@@ -18,7 +17,15 @@ export default function Users() {
   const [msg, setMsg] = useState(null);
   const [saving, setSaving] = useState(false);
   const [members,setMembers] = useState([]);
-  const [bot, setBot] = useState(null);
+  const channel = async (user,key,checked) => {
+    setSaving(true);
+    try {
+      const updated = await api.setChannels(user.name,{...user.channels,[key]:checked});
+      setData(current=>({...current,users:current.users.map(row=>row.name===user.name ? updated : row)}));
+      setMsg(['info','Channel permissions saved for '+user.name+'.']);
+    } catch (e) {setMsg(['bad',e.message]);}
+    finally {setSaving(false);}
+  };
   const editor = useRef(null);
 
   const load = () => Promise.all([api.users().then(setData),api.premiumMembers().then(setMembers)]).catch(e => setMsg(['bad', e.message]));
@@ -85,15 +92,8 @@ export default function Users() {
   const label = id => data?.pages.find(p => p.id === id)?.label ?? id;
   return (
     <>
-      <div className="row between">
-        <h1>Users</h1>
-        <div className="row">
-          <button onClick={() => setBot({})}>My Telegram</button>
-          <button onClick={() => setBot({name:'~premium'})}>Premium Telegram</button>
-        </div>
-      </div>
-      {bot && <TelegramDialog account={bot.name} close={() => setBot(null)} />}
-      <p>Manage project access for each account. Administrators have access to all four projects.</p>
+      <h1>Users</h1>
+      <p>Manage account access and notification permissions. Configure destinations in <a href="/admin/telegram">Telegram</a> or <a href="/admin/whatsapp">WhatsApp</a>. Granting access does not turn alerts on.</p>
       <div className="card">
         {!data ? <p className="muted">Loading…</p> : (
           <DataTable rows={data.users} rowKey={u => u.name} empty="No users yet." noun="users" initialSort={{ key: 'name', dir: 1 }}
@@ -105,9 +105,11 @@ export default function Users() {
               { key: 'hasPassword', label: 'Password', text: u => (u.hasPassword ? 'set' : 'not set: cannot log in'),
                 render: u => (u.hasPassword ? 'set' : <span className="bad-text">not set: cannot log in</span>) },
               { key: 'updatedMs', label: 'Changed', text: u => utc(u.updatedMs) },
-              { key: 'telegram', label: 'Phase 2', sort: false, filter: false,
+              { key: 'channels', label: 'Permissions', sort: false, filter: false,
                 render: u => <div className="bot-grants">
-                  <button onClick={() => setBot(u)}>Telegram</button>
+                  {Object.entries({telegram:'Telegram',push:'Device push',whatsapp:'WhatsApp (draft)'}).map(([key,label])=>
+                    <label key={key}><input type="checkbox" disabled={saving} checked={u.channels[key]}
+                      onChange={e=>channel(u,key,e.target.checked)}/> {label}</label>)}
                   <label><input type="checkbox" checked={members.includes(u.name)}
                     disabled={saving || (!members.includes(u.name) && (!u.hasPassword || !u.pages.includes(PHASE2)))}
                     onChange={e=>premium(u.name,e.target.checked)}/> Premium tab</label>

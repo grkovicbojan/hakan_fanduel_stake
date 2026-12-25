@@ -215,6 +215,7 @@ test('the four grants are independent for all 16 combinations, including existin
     assert.deepEqual(await audience(),mask & 8 ? ['member','owner'] : ['owner']);
   }
   for (const path of ['/admin/users','/api/admin/users','/admin/extensions','/sportsbook/settings',
+    '/admin/telegram','/admin/whatsapp','/admin/notifications','/api/admin/destinations','/api/admin/notifications','/api/admin/whatsapp',
     '/fanduel/extension-pack/files.json','/fanduel-api/ext/clients','/fanduel-api/setting']) {
     assert.equal((await call(path)).status,403,path);
     assert.equal((await call(path,{admin:true})).status,200,path);
@@ -225,6 +226,12 @@ test('the four grants are independent for all 16 combinations, including existin
     assert.equal(response.status,302);
     assert.equal(response.headers.get('location'),current);
   }
+  const channels = {push:false,telegram:false,whatsapp:false};
+  const permissions = '/api/admin/users/member/channels';
+  assert.equal((await call(permissions,{body:channels})).status,403);
+  assert.equal((await call(permissions,{admin:true,body:channels})).status,200);
+  assert.deepEqual(await audience(),['owner']);
+  assert.equal((await call('/api/admin/notifications/1/retry',{admin:true,method:'POST',body:{}})).status,400);
   const stream = await call('/fanduel-api/lines/phase-2/events');
   const reader = stream.body.getReader();
   assert.equal((await reader.read()).done,false);

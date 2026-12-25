@@ -15,6 +15,7 @@
     "test:db": "node --env-file-if-exists=../.env --test --test-concurrency=1 test/db/*.test.js"
   },
   "dependencies": {
+    "compression": "^1.8.1",
     "cors": "^2.8.5",
     "express": "^5.1.0",
     "parse5": "^8.1.1",

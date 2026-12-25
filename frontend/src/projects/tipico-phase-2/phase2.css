@@ -191,3 +191,5 @@
 .p2-tracked .p2-filters {margin-bottom:6px}
 .p2 .p2-filters button[aria-pressed=true]:disabled {opacity:1}
 @media(max-width:580px){.p2-market-event small{flex-basis:100%}.p2-market-history .p2-filters button {padding:7px}}
+
+.p2 .p2-us-price {text-transform:capitalize;color:#344767;font-weight:600}

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { phase, phaseUrl } from "./api.js";
 import { MarketHistory } from "./MarketHistory.jsx";
 import { PlayerFinder } from "./PlayerFinder.jsx";
-import { playerUrl, tipicoUrl } from "./fanduel.js";
+import { american, playerUrl, tipicoUrl } from "./fanduel.js";
 import { Capture, Evidence, Settings, Share } from "./Settings.jsx";
 import { date, elapsed, odds, orderBy, precise, signed } from "./tools.js";
 import { Move, Health, Favorite, WatchRow, Accuracy } from "./MonitorPanels.jsx";
@@ -14,12 +14,13 @@ const sorts = { changedAt: "Last update", firstAt: "First detected", start: "Gam
 const params = new URLSearchParams(location.search);
 const match = (r,q) => [r.game,r.player,r.side].join(" ").toLowerCase().includes(q.toLowerCase().trim());
 
-function Quote({ label, line, price, href, red, source }) {
+function Quote({ label, line, price, href, red, source, side }) {
   return <div className="p2-quote">
     <small>{href ? <a href={href} target="_blank" rel="noreferrer">{label} ↗</a> : label}</small>
     {source && <b className={"fd-type " + source.toLowerCase()}>{source}</b>}
     <strong className={red ? "p2-red" : ""}>{line ?? "—"}</strong>
     <span>{odds(price)}</span>
+    {side && price > 1 && <small className="p2-us-price">{side} {american(price)}</small>}
   </div>;
 }
 
@@ -42,7 +43,7 @@ function Card({ row: r, board, now, hide, open, toggle, star }) {
       <small title={r.start && precise(r.start)}>{r.delayed ? "Delayed · awaiting tip-off" : "Starts "+date(r.start)}</small>
     </div>
     <div className="p2-prices">
-      <Quote label="FanDuel" line={r.fdLine} price={r.fdOdds} href={r.model ? null : playerUrl(r) ?? r.fdUrl} source={r.fdGame && (r.model ? "Model" : r.kind === "alt" ? "ALT" : "Main")} red={red}/>
+      <Quote label="FanDuel" side={r.side} line={r.fdLine} price={r.fdOdds} href={r.model ? null : playerUrl(r) ?? r.fdUrl} source={r.fdGame && (r.model ? "Model" : r.kind === "alt" ? "ALT" : "Main")} red={red}/>
       <Quote label="Tipico" line={r.tpLine} price={r.tpOdds} href={tipicoUrl(r.tpUrl,r.player)} source={r.tpGame && "Main"} red={red}/>
       <div className="p2-quote"><small>{r.model ? "Est. fair" : "Fair FD"}</small>
         <strong>{odds(r.fair)}</strong><span>{r.model ? "Model" : "× "+(1+r.margin/100)}</span></div>
@@ -119,7 +120,8 @@ export default function Phase2() {
   const [direction,setDirection] = useState(-1);
   const [detail,setDetail] = useState(null);
   const [error,setError] = useState("");
-  const [archive,setArchive] = useState([]);
+  const [archive,setArchive] = useState(null);
+  const [archiveBusy,setArchiveBusy] = useState(false);
   const [files,setFiles] = useState([]);
   const [limit,setLimit] = useState(40);
   const [now,setNow] = useState(Date.now());
@@ -134,16 +136,45 @@ export default function Phase2() {
     } catch (e) { if (request === sequence.current) setError(e.message); }
   }, []);
   useEffect(() => {
-    load();
     const stream = new EventSource(phaseUrl("/events"));
-    stream.onmessage = load;
-    const fallback = setInterval(load,30000);
+    // Coalesce bursts instead of continually discarding a slow first response.
+    let timer, dirty = false, busy = true, live = true;
+    const done = () => {
+      busy = false;
+      if (dirty && live) schedule();
+    };
+    function schedule() {
+      dirty = true;
+      if (busy || timer || !live) return;
+      timer = setTimeout(() => {
+        timer = null;
+        dirty = false;
+        busy = true;
+        load().finally(done);
+      }, 200);
+    }
+    stream.onmessage = schedule;
+    const fallback = setInterval(schedule,30000);
+    load().finally(done);
     const tick = setInterval(() => setNow(Date.now()),1000);
-    return () => { stream.close(); clearInterval(fallback); clearInterval(tick); };
+    return () => { live = false; clearTimeout(timer); stream.close(); clearInterval(fallback); clearInterval(tick); };
   }, [load]);
   useEffect(() => {
-    if (view === "history") phase("/history").then(setArchive).catch(e => setError(e.message));
-  }, [view,board?.activity?.[0]?.key]);
+    if (view !== "history") return;
+    const controller = new AbortController();
+    setArchiveBusy(true);
+    const timer = setTimeout(async () => {
+      try {
+        const data = await phase("/history?"+new URLSearchParams({limit,q:query}),undefined,controller.signal);
+        if (!controller.signal.aborted) setArchive({...data,query});
+      } catch (e) {
+        if (!controller.signal.aborted) setError(e.message);
+      } finally {
+        if (!controller.signal.aborted) setArchiveBusy(false);
+      }
+    },query ? 150 : 0);
+    return ()=>{clearTimeout(timer);controller.abort();};
+  }, [view,query,limit,board?.activity?.[0]?.key]);
   useEffect(() => {
     if (view === "media") phase("/media").then(setFiles).catch(e => setError(e.message));
   }, [view]);
@@ -174,10 +205,11 @@ export default function Phase2() {
   const activityList = activity==="publication" ? board.publications.filter(active) : (activity==="movement" ? moves : board.activity.filter(active)).filter(m=>activity==="all" || activity==="movement" || m.type===activity);
   const allTabs = board.premium ? {...tabs,premium:"Premium"} : tabs;
   const lists = { feed: categories.all, main: rows.filter(r => r.kind === "main" && !r.hidden),
-    hidden: rows.filter(r => r.hidden), moves:activityList, history: archive, media: files, favorite:board.favorites, watch:board.watch,
+    hidden: rows.filter(r => r.hidden), moves:activityList, history: archive?.query===query ? archive.items : [], media: files, favorite:board.favorites, watch:board.watch,
     premium:board.premium?.rows.filter(active) ?? [], accuracy:[] };
-  const items = (view==="feed" ? categories[filter] : lists[view]).filter(r => match(r.snapshot ?? r,query));
+  const items = view==="history" ? lists.history : (view==="feed" ? categories[filter] : lists[view]).filter(r => match(r.snapshot ?? r,query));
   const quotes = ["feed","main","hidden","premium"].includes(view);
+  const total = view==="history" && archive?.query===query ? archive.total : items.length;
   if (quotes) items.sort(orderBy(field==="ev" ? "value" : field,direction));
   const latest = moves[0];
   return <section className="p2">
@@ -216,7 +248,7 @@ export default function Phase2() {
           {Object.entries(sorts).map(([k,v]) => <option key={k} value={k}>{v}</option>)}</select>
         <button aria-label="Reverse sort" onClick={() => setDirection(-direction)}>{direction > 0 ? "↑" : "↓"}</button>
       </div>}
-      <small>{items.length} results · Local time unless marked UTC</small>
+      <small>{total} results · Local time unless marked UTC</small>
     </div>}
     {quotes && <div className="p2-note">
       {view === "main" ? "Both sides of every main line, including unmatched prices. " : view === "hidden" ?
@@ -232,7 +264,8 @@ export default function Phase2() {
     {["favorite","watch"].includes(view) && <p>Enable the item and its notification category in Alerts &amp; rules or Telegram. Favorites track one exact Tipico line. A blank threshold alerts on any change.</p>}
     <div className="p2-list">
       {view==="accuracy" && <Accuracy/>}
-      {view!=="accuracy" && !items.length && <div className="p2-empty">{query ? "No matches for this search." : "No " + (allTabs[view] || view).toLowerCase() + " to show."}
+      {view==="history" && archiveBusy && <p role="status" className="p2-empty">Loading history…</p>}
+      {view!=="accuracy" && !(view==="history" && archiveBusy) && !items.length && <div className="p2-empty">{query ? "No matches for this search." : "No " + (allTabs[view] || view).toLowerCase() + " to show."}
         {view === "feed" && !query && <p>Check All main lines for unpaired prices. FanDuel moves do not require Tipico.</p>}</div>}
       {view === "media" ? <Evidence board={board} files={items.slice(0,limit)}/> : items.slice(0,limit).map(r =>
         view==="watch" ? <WatchRow key={r.player_key} item={r} players={board.players} open={openWatch} mutate={mutate} now={now}/> :
@@ -240,7 +273,7 @@ export default function Phase2() {
         quotes ? <Card key={r.key} row={r} toggle={toggle} star={star} board={board} now={now} hide={hide} open={setDetail}/> :
         <Move key={r.key} m={r} now={now} open={setDetail} current={view==="history"} toggle={toggle} watch={board.watch.some(w=>w.player_key===r.playerKey)}/>)}
     </div>
-    {items.length > limit && <button className="p2-more" onClick={() => setLimit(limit+40)}>Show more · {items.length-limit} left</button>}
+    {total > limit && <button className="p2-more" disabled={view==="history" && archiveBusy} onClick={() => setLimit(limit+40)}>Show more · {total-limit} left</button>}
     {detail && <Details now={now} row={detail} board={board} close={() => setDetail(null)}
       uploaded={() => {setDetail(null);setQuery("");setView("media");}}/>}
   </section>;

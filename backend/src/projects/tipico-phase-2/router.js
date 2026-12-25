@@ -78,11 +78,13 @@ export function phase2Router(monitor, users, bots) {
     }));
   }
   router.get("/board", route(async (req, res) => {
-    const [results, recent, prefs, health, premium, markets] = await Promise.all([
+    const [results, recent, prefs, health, premium, channels, pushAllowed, markets] = await Promise.all([
       pool.query(`SELECT r.*, h.key IS NOT NULL AS hidden FROM p2_results r
         LEFT JOIN p2_hidden h ON h.key=r.key AND h.account=$1 WHERE active ORDER BY changed_at DESC,key`, [req.account]),
       recentActivity([...monitor.games.keys()]), personal(req.account), freshness(),
       bots?.premiumRules(req.account,req.admin),
+      req.admin && bots ? bots.channelInfo() : null,
+      req.admin || !users.pushRecipients || users.pushRecipients([req.account]).then(rows=>rows.includes(req.account)),
       pool.query(`SELECT o.game_id,o.player_key,max(o.changed_at) FILTER(WHERE o.source='main' AND o.market='points') AS changed,
           array_agg(DISTINCT CASE WHEN o.market='points' THEN 'Points · '||upper(o.source) ELSE replace(o.market,'_',' ') END) AS markets
         FROM line_odds o JOIN line_games g USING(book,game_id)
@@ -115,7 +117,7 @@ export function phase2Router(monitor, users, bots) {
       rules:prefs.rules, favorites:favoriteRows(prefs.favorites,rows), watch:prefs.watch, health,
       premium:premium && {rules:premium,rows:personalize(candidates,premium).filter(r=>r.relevant && r.equal && !r.hidden)},
       now: new Date(), confirmed: monitor.confirmed, admin:req.admin,mobile:mobile(req),
-      destinations: req.admin ? (bots ? await bots.channels() : destinations()) : [], categories, publicKey: monitor.keys.publicKey });
+      channelInfo:channels, pushAllowed, destinations: req.admin ? (channels ? Object.keys(channels) : destinations()) : [], categories, publicKey: monitor.keys.publicKey });
   }));
   router.get("/market-history",route(async(req,res)=>{
     const {game,player}=req.query;
@@ -124,7 +126,13 @@ export function phase2Router(monitor, users, bots) {
   }));
   router.get("/history", route(async (req,res) => {
     const { game, player } = req.query;
-    if (!game || !player) return res.json(await archive());
+    if (!game || !player) {
+      const {q='',limit}=req.query;
+      if (typeof q!=='string' || (limit!=null && (typeof limit!=='string' || !/^[1-9]\d{0,8}$/.test(limit)))) {
+        return res.status(400).json({message:'Invalid archive search or limit.'});
+      }
+      return res.json(await archive(q.trim(),limit == null ? null : Number(limit)));
+    }
     const [history,estimates,prices,tipico,profile] = await Promise.all([
       playerHistory(game,player),
       pool.query(`SELECT prediction,predicted_at,actual_odds,actual_fair,resolved_at FROM p2_estimates
@@ -167,6 +175,9 @@ export function phase2Router(monitor, users, bots) {
     const { subscription, selected } = req.body;
     if (!validSubscription(subscription) || !Array.isArray(selected) || selected.length > Object.keys(categories).length ||
       !selected.every(k => typeof k === "string" && Object.hasOwn(categories,k))) return res.sendStatus(400);
+    if (selected.length && !req.admin && users.pushRecipients && !(await users.pushRecipients([req.account])).length) {
+      return res.status(403).json({message:'Device notifications are disabled for this account.'});
+    }
     if (selected.length) await pool.query(`INSERT INTO p2_push (endpoint,account,subscription,categories,session_id) VALUES ($1,$2,$3,$4,$5)
       ON CONFLICT(endpoint) DO UPDATE SET account=excluded.account,subscription=excluded.subscription,categories=excluded.categories,session_id=excluded.session_id`,
       [subscription.endpoint,req.account,subscription,selected,req.session?.id ?? null]);
@@ -182,12 +193,13 @@ export function phase2Router(monitor, users, bots) {
     const { rows: [row] } = await pool.query("SELECT data,changed_at FROM p2_results WHERE key=$1 AND active AND changed_at=$2",
       [req.body.key,req.body.changedAt]);
     if (!row || monitor.closed(row.data)) return res.sendStatus(409);
-    const rules = req.body.channel==="premium" ? await bots?.premiumRules(req.account,true) : (await personal(req.account)).rules;
+    const personalRules = (await personal(req.account)).rules;
+    const rules = bots ? await bots.shareRules(req.body.channel,personalRules) : req.body.channel==="premium" ? undefined : personalRules;
     const quoted=priceRow(row.data,rules ?? undefined);
     if (req.body.channel==="premium" && (!quoted.equal || !quoted.relevant)) {
       return res.status(409).json({message:"This quote does not meet the Premium minimum."});
     }
-    await share(req.body.channel, message({ row: quoted, at: row.changed_at }).text);
+    await share(req.body.channel, message({ row: quoted, at: row.changed_at }).text, null, quoted.player);
     res.json({ sent: true });
   }));
   mountMedia(router, route, share, bots);

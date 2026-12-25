@@ -14,7 +14,11 @@ BetBurger grant and loading the directory does not start client-side polling.
 **Users** (`/admin/users`): choose Edit, select any combination of the four grants and
 save. Phase 2 is opt-in, including for existing Phase 1 users. No data migration or
 password reset is required. With no grants the user sees an empty directory.
-**Extensions** (`/admin/extensions`) and Sportsbook settings are also admin-only.
+Channel permissions are separate from project grants. The remaining administrator pages are
+**Telegram** (`/admin/telegram`) for personal, Internal, Premium and other group destinations,
+**WhatsApp** (`/admin/whatsapp`) for inactive drafts, **Extensions** (`/admin/extensions`),
+and **Notification History** (`/admin/notifications`) for delivery outcomes and safe retries.
+See [notification setup](docs/collectors.md) for event and permission details. Sportsbook settings are also admin-only.
 Previous FanDuel URLs redirect to their equivalents, preserving query strings.
 
 ## Sign in and manage sessions

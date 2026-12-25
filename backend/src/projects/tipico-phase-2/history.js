@@ -93,12 +93,14 @@ export async function recentActivity(games) {
   return {moves,publications,activity:activity.sort((a,b)=>b.changedAt-a.changedAt).slice(0,200),players:[...latest.values()]};
 }
 
-export async function archive() {
+// Select the last pre-match line first, then search the entire archive. The
+// limit applies only after ordering by the latest line or price observation.
+export async function archive(query = '', limit = null) {
   const {rows}=await pool.query(`WITH latest AS (
       SELECT DISTINCT ON(game_id,player_key) * FROM (${ledger}${openingWindow}) m
       ORDER BY game_id,player_key,at DESC,id DESC
     )
-    SELECT l.*,o.latest_over,u.latest_under,greatest(l.at,o.price_at,u.price_at) AS last_at
+    SELECT l.*,count(*) OVER() AS total,o.latest_over,u.latest_under,greatest(l.at,o.price_at,u.price_at) AS last_at
     FROM latest l
     LEFT JOIN LATERAL (
       SELECT h.odds AS latest_over,h.at AS price_at FROM line_odds_history h
@@ -113,8 +115,11 @@ export async function archive() {
         AND h.book='fanduel' AND h.source='main' AND h.market='points' AND h.side='under'
         AND (l.live_at IS NULL OR h.at<l.live_at) AND (l.starts IS NULL OR h.at<greatest(l.starts,l.pre_until))
       ORDER BY h.at DESC, h.id DESC LIMIT 1
-    ) u ON true ORDER BY last_at DESC`);
-  return rows.map(r=>({...movement(r),over:r.latest_over,under:r.latest_under,changedAt:r.last_at,lineAt:r.at}));
+    ) u ON true
+    WHERE $1::text='' OR strpos(lower(l.player_name||' '||l.game_name),lower($1))>0
+    ORDER BY last_at DESC,l.id DESC LIMIT $2`,[query,limit]);
+  const items = rows.map(r=>({...movement(r),over:r.latest_over,under:r.latest_under,changedAt:r.last_at,lineAt:r.at}));
+  return limit == null ? items : {items,total:Number(rows[0]?.total ?? 0)};
 }
 
 export async function freshness() {

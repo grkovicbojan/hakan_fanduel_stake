@@ -150,13 +150,13 @@ export function mountMedia(router, route, share = telegram, bots) {
     if (!file) return res.sendStatus(404);
     if (file.size > telegramBytes) return res.status(413).json({ message:"Telegram allows files up to 50 MB. Download the original instead." });
     const premium=req.body.channel==="premium";
-    const rules=premium ? await bots?.premiumRules(req.account,true) : file.snapshot.savedRules;
+    const rules=bots ? await bots.shareRules(req.body.channel,file.snapshot.savedRules) : premium ? undefined : file.snapshot.savedRules;
     const quote=priceRow(file.snapshot,rules ?? undefined);
     if (premium && (!quote.relevant || !quote.equal)) return res.status(409).json({message:"Outside the Premium rules."});
     const parts = [];
     for await (const part of originalParts(pool,file)) parts.push(part);
     const caption = message({ row: quote, at: file.captured_at }).text;
-    await share(req.body.channel, file.scene + " · Smartphone\n" + caption, { ...file, original:Buffer.concat(parts), ext:formats[file.mime] });
+    await share(req.body.channel, file.scene + " · Smartphone\n" + caption, { ...file, original:Buffer.concat(parts), ext:formats[file.mime] }, quote.player);
     res.json({ sent: true });
   }));
 }

@@ -15,6 +15,13 @@ export const projectById = Object.fromEntries(projects.map(p => [p.id, p]));
 
 export const adminUsers = '/admin/users';
 export const adminExtensions = '/admin/extensions';
+export const adminTelegram = '/admin/telegram';
+export const adminWhatsApp = '/admin/whatsapp';
+export const adminHistory = '/admin/notifications';
+export const adminPages = {
+  [adminUsers]: 'Users', [adminTelegram]: 'Telegram', [adminWhatsApp]: 'WhatsApp',
+  [adminExtensions]: 'Extensions', [adminHistory]: 'Notification History'
+};
 export const sportsbookAlerts = '/sportsbook/alerts';
 export const sportsbookSettings = '/sportsbook/settings';
 

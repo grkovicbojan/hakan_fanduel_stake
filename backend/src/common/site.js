@@ -1,6 +1,6 @@
 import express from 'express';
 import path from 'node:path';
-import { projects, adminExtensions, adminUsers, legacyPaths, sportsbookAlerts, sportsbookSettings } from '../../../shared/projects.mjs';
+import { projects, adminPages, legacyPaths, sportsbookAlerts, sportsbookSettings } from '../../../shared/projects.mjs';
 
 export function mountSite(app, { frontendDist, extensionDist }) {
   for (const [old, current] of legacyPaths) {
@@ -9,7 +9,7 @@ export function mountSite(app, { frontendDist, extensionDist }) {
       res.redirect(302, current + (query === -1 ? '' : req.originalUrl.slice(query)));
     });
   }
-  const pages = ['/login', '/', '/index.html', adminUsers, adminExtensions, sportsbookAlerts, sportsbookSettings,
+  const pages = ['/login', '/', '/index.html', ...Object.keys(adminPages), sportsbookAlerts, sportsbookSettings,
     ...projects.map(project => project.home)];
   app.get(pages, (req, res) => {
     res.set('Cache-Control', 'private, no-store').sendFile(path.join(frontendDist, 'index.html'));

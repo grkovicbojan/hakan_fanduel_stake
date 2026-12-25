@@ -1,7 +1,7 @@
 import { call, qs } from '../../common/http.js';
 
 export const api = {
-  status: () => call('GET', '/api/status'),
+  status: () => call('GET', '/api/status?quick=1'),
   setToken: token => call('POST', '/api/token', { token }),
   setRunning: running => call('POST', '/api/polling', { running }),
   settings: () => call('GET', '/api/settings'),

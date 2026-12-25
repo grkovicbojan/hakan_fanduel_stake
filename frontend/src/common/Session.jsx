@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useConfirmation } from './Confirmation.jsx';
 import { call } from './http.js';
-import { adminExtensions, adminUsers, pagePath, projects, sportsbookAlerts, sportsbookSettings } from '../../../shared/projects.mjs';
+import { adminPages, pagePath, projects, sportsbookAlerts, sportsbookSettings } from '../../../shared/projects.mjs';
 import './session.css';
 
 function destination() {
@@ -9,7 +9,7 @@ function destination() {
   try {
     const url = new URL(requested, location.origin);
     const path = pagePath(url.pathname);
-    const allowed = ['/', adminUsers, adminExtensions, sportsbookAlerts, sportsbookSettings, ...projects.map(p => p.home)];
+    const allowed = ['/', ...Object.keys(adminPages), sportsbookAlerts, sportsbookSettings, ...projects.map(p => p.home)];
     if (url.origin === location.origin && allowed.includes(path)) return path + url.search + url.hash;
   } catch { /* Unknown destinations return to the directory. */ }
   return '/';

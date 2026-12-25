@@ -2,9 +2,11 @@
 import { pathToFileURL } from 'node:url';
 import { once } from 'node:events';
 import express from 'express';
+import compression from 'compression';
 import path from 'node:path';
 import { mountSessions } from './common/sessions.js';
 import { isLoopback, pageAccess } from './common/auth.js';
+import { ProjectAlerts } from './common/projectAlerts.js';
 import { accountRouter } from './common/accounts.js';
 import { loadConfig } from './common/config/portal.js';
 import { env } from './common/config/env.js';
@@ -53,7 +55,18 @@ export async function createApp({ config, db, fetchImpl, telegramFetch, monitor,
   app.disable('x-powered-by');
   app.set('trust proxy', 'loopback');
   if (config.mock) app.use('/mock', createMockRouter({ errorRate: config.mockErrorRate }));
-  app.use('/assets', express.static(path.join(config.frontendDist, 'assets')));
+  // Never buffer server-sent events, media, or private extension downloads.
+  app.use(compression({
+    level: 4,
+    filter: (req, res) => req.method === 'GET' && !req.path.endsWith('/events') &&
+      /^(application\/json|text\/(javascript|css)|application\/javascript)\b/i.test(res.getHeader('Content-Type') || '') &&
+      compression.filter(req, res)
+  }));
+  app.use('/assets', express.static(path.join(config.frontendDist, 'assets'), {
+    setHeaders(res, file) {
+      if (/-[a-zA-Z0-9_-]{8,}\.(js|css)$/.test(file)) res.set('Cache-Control', 'public, max-age=31536000, immutable');
+    }
+  }));
   if (config.login) mountSessions(app, config, users);
   else app.use((req, res, next) => {
     req.user = { name: 'local', isAdmin: true, pages: ALL_PAGES };
@@ -78,19 +91,20 @@ export async function createApp({ config, db, fetchImpl, telegramFetch, monitor,
     logger.error('Request failed', { method: req.method, path: req.path, error: err.type === 'entity.parse.failed' ? 'Invalid JSON' : err.message });
     res.status(err.status ?? 500).json({ error: 'Request failed' });
   });
-  return { app, collectors: createCollectorApp(sportsbookIngest(queue)), queue, phase2, pushAccess, pushDevices, betburger,
+  return { app, alerts:new ProjectAlerts(bots), collectors: createCollectorApp(sportsbookIngest(queue)), queue, phase2, pushAccess, pushDevices, betburger,
     store: betburger.store, poller: betburger.poller, clock: betburger.clock };
 }
 
 export async function startServer(config = loadConfig()) {
   if (!isLoopback(config.host) && !config.login) throw Error('Set ADMIN_USER and ADMIN_PASSWORD before listening publicly.');
   const db = await openDb(config.databaseUrl, config.dbSchema);
-  const { app, collectors, queue, phase2, betburger } = await createApp({ config, db });
+  const { app, collectors, queue, phase2, betburger, alerts } = await createApp({ config, db });
   const intake = collectors.listen(env.backendPort, env.backendHost);
   await once(intake, 'listening');
   const portal = app.listen(config.port, config.host);
   await once(portal, 'listening');
   betburger.start(portal.address().port);
+  alerts.start();
   console.log(`Odds Monitor: website on ${config.host}:${portal.address().port}, collectors on ${env.backendHost}:${intake.address().port}`);
 
   // A temporary failure in one data source must not stop the other projects.
@@ -119,7 +133,7 @@ export async function startServer(config = loadConfig()) {
       server.closeAllConnections();
     }
     await stopClock?.();
-    await Promise.all([phase2.stop(), stopWorkers(), betburger.stop()]);
+    await Promise.all([alerts.stop(), phase2.stop(), stopWorkers(), betburger.stop()]);
     await Promise.all([pool.end(), db.end()]);
   };
   return { portal, intake, stop };

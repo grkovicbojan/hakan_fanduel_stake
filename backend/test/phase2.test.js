@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { project, estimate, fairOdds, valuePercent } from "../src/projects/tipico-phase-2/compare.js";
 import { telegram, telegramConfig, validSubscription, categories, message } from "../src/projects/tipico-phase-2/notify.js";
+import { american } from "../../frontend/src/projects/tipico-phase-2/fanduel.js";
 import { mediaMatches } from "../src/projects/tipico-phase-2/media.js";
 import { orderBy, elapsed } from "../../frontend/src/projects/tipico-phase-2/tools.js";
 
@@ -23,6 +24,16 @@ test("1-2: durations and all six sorts, missing values last", () => {
     assert.deepEqual([a,{},b].sort(orderBy(key,1)),[b,a,{}]);
   }
 });
+test("Jamal Murray: an Over-only alternate ladder must not replace the main Under quote", () => {
+  const prices = [-205,-158,-125,102,124,154,188];
+  const ladder = prices.map((n,i)=>fd(20.5+i,n<0 ? 1-100/n : 1+n/100,"over","alt"));
+  const rows = feed([fd(22.5,1.8),fd(22.5,1+100/106,"under"),...ladder,tp(23.5,1.85),tp(23.5,1.85,"under")]
+    .map(r=>({...r,player_name:'Jamal Murray',player_key:'jamalmurray'})));
+  assert.deepEqual(rows.map(r=>[r.kind,r.side,r.fdLine,american(r.fdOdds),r.tpLine,r.tpOdds]),
+    [["main","under",22.5,"-106",23.5,1.85]]);
+  assert.equal(american(ladder[2].odds),"-125");
+});
+
 test("3: a matching ALT replaces the different main while preserving its reference", () => {
   const rows = feed([fd(15.5,1.7),tp(14.5,2),fd(14.5,1.8,"over","alt"),fd(14.5,1.6,"under","alt")]);
   assert.deepEqual(rows.map(r => [r.kind,r.fdLine,r.tpLine,r.fdOdds]), [["alt",14.5,14.5,1.8]]);

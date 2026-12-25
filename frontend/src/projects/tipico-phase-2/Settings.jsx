@@ -80,7 +80,7 @@ function TelegramAlerts() {
           checked={prefs.events.includes(k)} onChange={e=>change({events:e.target.checked ? [...prefs.events,k] : prefs.events.filter(x=>x!==k)})}/>{v}</label>)}
       </div>
       <button disabled={busy || (prefs.enabled && !prefs.events.length)} onClick={save}>Save Telegram alerts</button>
-    </> : <p>Ask an administrator to configure your Telegram destination in Users.</p>)}
+    </> : <p>{prefs.allowed===false ? 'Telegram is disabled for this account.' : 'Ask an administrator to configure your destination in Telegram.'}</p>)}
     {note && <p role="status">{note}</p>}
   </section>;
 }
@@ -150,13 +150,13 @@ export function Settings({ board, reload }) {
   }
   return <div className="p2-settings">
     <div>
-      <h3>Device notifications · {enabled ? "On" : "Off"}</h3>
+      <h3>Device notifications · {board.pushAllowed===false ? "Paused by administrator" : enabled ? "On" : "Off"}</h3>
       {Object.entries(board.categories).map(([k,v]) => <label className="p2-check" key={k}>
         <input type="checkbox" disabled={busy || state === "loading"} checked={selected.includes(k)} onChange={e =>
           setSelected(e.target.checked ? [...selected,k] : selected.filter(x => x !== k))} />{v}</label>)}
       <PushHelp state={state} retry={() => setAttempt(n => n + 1)} />
       <div className="p2-actions">
-        <button className="p2-primary" disabled={state !== "ready" || busy || !selected.length} aria-describedby={state !== "ready" ? "push-guide" : undefined} onClick={() => update(false)}>{enabled ? "Save categories" : "Enable push"}</button>
+        <button className="p2-primary" disabled={board.pushAllowed===false || state !== "ready" || busy || !selected.length} aria-describedby={state !== "ready" ? "push-guide" : undefined} onClick={() => update(false)}>{enabled ? "Save categories" : "Enable push"}</button>
         {enabled && <button disabled={busy} onClick={() => update(true)}>Disable</button>}
       </div>
       {note && <p role="status">{note}</p>}
@@ -175,31 +175,33 @@ export function Settings({ board, reload }) {
           finally { setConfirming(null); }
         }}/>Matching rules verified for both books (all users)</label> :
         <strong>{board.confirmed ? "Settlement confirmed" : "Waiting for administrator verification"}</strong>}
-      {board.admin && <p>Manual Telegram sharing: {board.destinations.join(", ") || "Not configured"}. Manage individual bots and automatic alerts in <a href="/admin/users">Users</a>.</p>}
+      {board.admin && <p>Manual Telegram sharing: {board.destinations.map(key=>board.channelInfo?.[key]?.label ?? key).join(", ") || "Not configured"}. Manage individual bots and automatic alerts in <a href="/admin/telegram">Telegram</a>.</p>}
     </div>
   </div>;
 }
 
-export function Share({ board, path, row }) {
+export function Share({ board, path, row, mime }) {
   const ask = useConfirmation();
   const [sending, setSending] = useState(false);
   const [status,setStatus] = useState("");
-  if (!board.destinations.length) return null;
-  return <div className="p2-actions">{board.destinations.map(channel =>
+  const label = key => board.channelInfo?.[key]?.label ?? key;
+  const permitted = board.destinations.filter(key=>!path || board.channelInfo?.[key]?.[mime?.startsWith('video/') ? 'video' : 'photo'] !== false);
+  if (!permitted.length) return null;
+  return <div className="p2-actions">{permitted.map(channel =>
     <button key={channel} disabled={sending} onClick={async () => {
       if (!await ask({
         icon: "send", title: path ? "Share original on Telegram?" : "Share quote on Telegram?",
         action: path ? "Send original" : "Send quote",
-        message: <>Send {path ? "the original file and quote" : "the quote"} for <strong>{row.player}</strong> to <strong>{channel}</strong>?
+        message: <>Send {path ? "the original file and quote" : "the quote"} for <strong>{row.player}</strong> to <strong>{label(channel)}</strong>?
           {path && " Check the file for private information before sharing."}</>
       })) return;
       setSending(true);
       try {
         await phase(path || "/share", { ...(!path && { key: row.key, changedAt: row.changedAt }), channel, confirmed: true });
-        setStatus("Sent to " + channel);
+        setStatus("Sent to " + label(channel));
       } catch (error) { setStatus(error.message); }
       finally { setSending(false); }
-    }}>Share · {channel}</button>)}{status}</div>;
+    }}>Share · {label(channel)}</button>)}{status}</div>;
 }
 
 export function Capture({ row, done }) {
@@ -266,7 +268,7 @@ export function Evidence({ files, board }) {
     <p>Captured {precise(f.captured_at)} · Uploaded {date(f.created_at)} · {f.mime}</p>
     <small>SHA-256 · {f.sha256}</small>
     <a href={phaseUrl("/media/"+f.id)}>Download original</a>
-    {f.size <= telegramBytes ? <Share board={board} row={f.snapshot} path={"/media/"+f.id+"/share"} /> :
+    {f.size <= telegramBytes ? <Share board={board} row={f.snapshot} mime={f.mime} path={"/media/"+f.id+"/share"} /> :
       board.destinations.length > 0 && <small>This original exceeds the Telegram bot's 50 MB file limit.</small>}
   </article>);
 }

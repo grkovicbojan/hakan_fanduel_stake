@@ -62,11 +62,24 @@ export function betburgerRouter({ db, store, poller, config, clock }) {
     times: 'All times UTC (ISO 8601).',
   });
 
-  r.get('/status', route(async (req, res) => {
-    const db_ = await one(db, `SELECT (SELECT COUNT(*) FROM polls) AS "polls", (SELECT COUNT(*) FROM opportunities) AS "opportunities",
+  // Only the database-size panel tolerates stale values. Never cache feed
+  // status, token state, request budget, errors or the current opportunities.
+  let stats, pendingStats, refreshedAt = 0;
+  function databaseStats(quick) {
+    if (Date.now() - refreshedAt > 30000 && !pendingStats) {
+      pendingStats = one(db, `SELECT (SELECT COUNT(*) FROM polls) AS "polls", (SELECT COUNT(*) FROM opportunities) AS "opportunities",
       (SELECT COUNT(*) FROM spot_checks) AS "spotChecks", (SELECT MIN(sent_ms) FROM polls) AS "firstPollMs",
       (SELECT COALESCE(SUM(pg_total_relation_size(c.oid)), 0)::bigint FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname = current_schema() AND c.relkind = 'r') AS "bytes"`);
+        WHERE n.nspname = current_schema() AND c.relkind = 'r') AS "bytes"`)
+        .then(value => { stats = value; refreshedAt = Date.now(); return value; })
+        .finally(() => { pendingStats = null; });
+      pendingStats.catch(() => console.warn('Database totals unavailable; retrying on the next status request.'));
+    }
+    return stats ?? (quick ? null : pendingStats);
+  }
+
+  r.get('/status', route(async (req, res) => {
+    const db_ = await databaseStats(req.query.quick === '1');
     const events = await all(db, 'SELECT at_ms, level, message FROM events_log ORDER BY id DESC LIMIT 200');
     res.json({
       mock: config.mock,

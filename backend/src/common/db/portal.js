@@ -38,6 +38,23 @@ CREATE TABLE IF NOT EXISTS account_telegram (
 );
 ALTER TABLE account_telegram ADD COLUMN IF NOT EXISTS minimum float8 NOT NULL DEFAULT 2;
 ALTER TABLE account_telegram ADD COLUMN IF NOT EXISTS margin float8 NOT NULL DEFAULT 7;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS allow_telegram boolean NOT NULL DEFAULT true;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS allow_push boolean NOT NULL DEFAULT true;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS allow_whatsapp boolean NOT NULL DEFAULT false;
+ALTER TABLE account_telegram ADD COLUMN IF NOT EXISTS revision uuid NOT NULL DEFAULT gen_random_uuid();
+ALTER TABLE account_telegram ADD COLUMN IF NOT EXISTS routing jsonb;
+
+CREATE TABLE IF NOT EXISTS whatsapp_drafts (
+  id uuid PRIMARY KEY, owner text NOT NULL, settings jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS notification_history (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, at timestamptz NOT NULL DEFAULT now(),
+  project text, channel text NOT NULL, destination text NOT NULL, category text NOT NULL,
+  subject text, status text NOT NULL, reason text, retry_of bigint,
+  revision uuid, retry_text text, retry_until timestamptz, claimed boolean NOT NULL DEFAULT false
+);
+CREATE INDEX IF NOT EXISTS notifications_by_time ON notification_history(at);
+CREATE INDEX IF NOT EXISTS notifications_with_retries ON notification_history(retry_until) WHERE retry_text IS NOT NULL;
 CREATE TABLE IF NOT EXISTS premium_access (
   user_name TEXT PRIMARY KEY REFERENCES users(name) ON DELETE CASCADE
 );

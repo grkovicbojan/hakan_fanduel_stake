@@ -1,33 +1,13 @@
 import { deliveryFor, recipientProfiles } from "./personal.js";
+import { PHASE2 } from '../../../../shared/projects.mjs';
 import webpush from "web-push";
 import { pool } from "../../common/db/pool.js";
 import { logger } from "../../common/lib/logger.js";
 
-export const categories = {
-  movement: "FanDuel main line moved",
-  publication: "First FanDuel main line",
-  fdodds: "FanDuel main odds changed",
-  identical: "New qualifying same line",
-  favorite: "Favorite changed",
-  watch: "Watchlist player changed",
-  new: "New comparison",
-  odds: "Odds changed",
-  line: "Comparison line changed",
-  alt: "FanDuel ALT available",
-  restored: "Hidden result restored"
-};
-const channels = ["internal", "premium"];
-export function telegramConfig(channel, config = process.env) {
-  if (!channels.includes(channel)) return null;
-  const prefix = "P2_" + channel.toUpperCase();
-  const token = config[prefix + "_BOT_TOKEN"], chat = config[prefix + "_CHAT_ID"];
-  if (!token || !chat) return null;
-  const events = (config[prefix + "_EVENTS"] ?? "").split(",").map(s => s.trim()).filter(k => Object.hasOwn(categories, k));
-  return { token, chat, events };
-}
-export function destinations() {
-  return channels.filter(channel => telegramConfig(channel));
-}
+import { phase2Events as categories } from '../../../../shared/notificationRules.mjs';
+import { destinations, telegramConfig, sendTelegram } from '../../common/telegram.js';
+export { categories };
+export { destinations, telegramConfig, sendTelegram, telegram } from '../../common/telegram.js';
 
 export function validSubscription(sub) {
   try {
@@ -63,41 +43,6 @@ export function message({ type, row: r, at }) {
   return { title, body, text: [title, body, r.fdUrl, r.tpUrl].filter(Boolean).join("\n") };
 }
 
-export async function telegram(channel, text, file, send = fetch) {
-  const cfg = telegramConfig(channel);
-  if (!cfg) throw Error("Telegram is not configured");
-  return sendTelegram(cfg, text, file, send);
-}
-
-export async function sendTelegram(cfg, text, file, send = fetch) {
-  const data = new FormData();
-  data.set("chat_id", cfg.chat);
-  if (file) {
-    data.set("caption", text.slice(0, 1000));
-    data.set("document", new Blob([file.original], { type: file.mime }), file.id + "." + file.ext);
-  } else {
-    data.set("text", text.slice(0, 4000));
-    data.set("disable_web_page_preview", "true");
-  }
-  const method = file ? "sendDocument" : "sendMessage";
-  // A transport exception can contain the URL, which includes the bot token.
-  let status;
-  try {
-    const response = await send("https://api.telegram.org/bot" + cfg.token + "/" + method, {
-      method: "POST", body: data, signal: AbortSignal.timeout(file ? 60000 : 10000), redirect: "error"
-    });
-    status = response.status;
-    if (response.ok && (await response.json()).ok) return;
-  } catch { /* Never expose an upstream error or response body. */ }
-  const reason = {
-    400: "Check the chat ID and start the bot in Telegram first.",
-    401: "Check the bot token.", 404: "Check the bot token.",
-    403: "The bot cannot send to this chat. Check its permissions.",
-    429: "Too many requests. Try again later."
-  }[status] || "Check the bot and try again.";
-  throw Object.assign(new Error("Telegram delivery failed. " + reason), { statusCode: status });
-}
-
 export async function dispatch(event, keys, sendPush = webpush.sendNotification.bind(webpush), checkAccess = async () => new Set(), bots) {
   const { row, type, account } = event;
   const expired = () => (row.start && +new Date(row.start) <= Date.now()) || row.expires <= Date.now();
@@ -108,14 +53,15 @@ export async function dispatch(event, keys, sendPush = webpush.sendNotification.
   if (!account && !row.model && type !== "restored") {
     const seen = new Set();
     const configured = destinations();
-    const personalPremium = configured.includes("premium") && bots && (await bots.settings("~premium")).hasToken;
+    const overrides = bots && configured.length ? await bots.overrides() : [];
     for (const channel of configured) {
       const cfg = telegramConfig(channel);
-      if (channel==="premium" && personalPremium) continue;
+      if (overrides.includes(channel)) continue;
       const chosen = deliveryFor(event,cfg.events,{},channel==="premium");
       if (!chosen || seen.has(cfg.token+":"+cfg.chat) || expired()) continue;
       seen.add(cfg.token + ":" + cfg.chat);
-      deliveries.push(sendTelegram(cfg, message(chosen).text));
+      deliveries.push(bots ? bots.sendLegacy(channel, message(chosen).text, null, chosen.type, row.player)
+        : sendTelegram(cfg, message(chosen).text));
     }
     if (bots) deliveries.push(bots.broadcast(event, profiles, seen, expired));
   }
@@ -141,10 +87,13 @@ export async function dispatch(event, keys, sendPush = webpush.sendNotification.
     if (!chosen) continue;
     const {title,body}=message(chosen);
     const payload = JSON.stringify({ title, body, start: row.start, player: row.player, type:chosen.type });
-    pushes.push(sendPush(sub.subscription, payload, {
+    const deliver = () => sendPush(sub.subscription, payload, {
       vapidDetails: { ...keys, subject: process.env.P2_PUSH_SUBJECT || "https://sport.weienwong.online" },
       TTL: ttl, urgency: "high", timeout: 10000
-    }).catch(async error => {
+    });
+    const attempt = bots?.history ? bots.history.track({ channel: 'Push', project: PHASE2,
+      destination: sub.account, category: chosen.type, subject: row.player }, deliver) : deliver();
+    pushes.push(attempt.catch(async error => {
       if ([404, 410].includes(error.statusCode)) await pool.query("DELETE FROM p2_push WHERE endpoint=$1", [sub.endpoint]);
       else throw error;
     }));

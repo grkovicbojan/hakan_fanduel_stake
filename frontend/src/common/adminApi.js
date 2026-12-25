@@ -1,10 +1,17 @@
-import { call } from './http.js';
+import { call, qs } from './http.js';
 
 const user = name => '/api/admin/users/' + encodeURIComponent(name);
 const telegram = name => '/api/admin/telegram' + (name ? '/' + encodeURIComponent(name) : '');
 const clients = '/fanduel-api/ext/clients';
 export const api = {
-  groupMember: body => call('POST','/api/admin/telegram/~premium/member',body),
+  setChannels: (name,body) => call('PUT',user(name)+'/channels',body),
+  destinations: () => call('GET','/api/admin/destinations'),
+  drafts: () => call('GET','/api/admin/whatsapp'),
+  saveDraft: (id,body) => call('PUT','/api/admin/whatsapp/'+id,body),
+  removeDraft: id => call('DELETE','/api/admin/whatsapp/'+id),
+  history: filters => call('GET','/api/admin/notifications?'+qs(filters)),
+  retry: id => call('POST','/api/admin/notifications/'+id+'/retry',{confirmed:true}),
+  groupMember: (name,body) => call('POST',telegram(name)+'/member',body),
   premiumMembers: () => call('GET','/api/admin/telegram-access'),
   premiumGrant: (name,enabled) => call('PUT','/api/admin/telegram-access/'+encodeURIComponent(name),{enabled}),
   users: () => call('GET', '/api/admin/users'),

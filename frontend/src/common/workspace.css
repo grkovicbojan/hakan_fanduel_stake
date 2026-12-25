@@ -50,3 +50,17 @@
   .ws-header {padding:10px}
   .ws-header .ws-brand {font-size:14px;gap:4px}
 }
+
+.ws-admin {display:flex;gap:2px;align-items:center;flex-wrap:wrap;background:transparent;padding:0;margin:0}
+.ws-admin a {white-space:nowrap}
+@media(max-width:1320px) {
+  .ws-header:has(.ws-admin) .ws-account {display:contents}
+  .ws-header:has(.ws-admin) .session-devices {margin-left:auto}
+  .ws-header .ws-admin {order:4;width:100%;padding-top:5px;border-top:1px solid var(--line)}
+  .ws-header .ws-admin a {color:#475671;display:flex;font-size:13px;gap:5px}
+}
+@media(max-width:650px){
+  .ws-header .ws-admin a {font-size:12px;padding:6px 5px}
+  .ws-admin a svg {display:none}
+  .ws-header .ws-admin {gap:1px 4px}
+}

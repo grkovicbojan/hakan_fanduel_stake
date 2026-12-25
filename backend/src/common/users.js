@@ -31,7 +31,7 @@ export async function checkPassword(password, stored) {
   return crypto.timingSafeEqual(got, expected);
 }
 
-const view = r => ({ name: r.name, pages: r.pages, hasPassword: Boolean(r.password_hash), createdMs: Number(r.created_ms), updatedMs: Number(r.updated_ms) });
+const view = r => ({ channels: { telegram: r.allow_telegram, whatsapp: r.allow_whatsapp, push: r.allow_push }, name: r.name, pages: r.pages, hasPassword: Boolean(r.password_hash), createdMs: Number(r.created_ms), updatedMs: Number(r.updated_ms) });
 
 export class Users extends EventEmitter {
   constructor(db, clearPrivateState) {
@@ -47,9 +47,20 @@ export class Users extends EventEmitter {
 
   async pushRecipients(accounts) {
     const rows = await all(this.db,
-      'SELECT name FROM users WHERE name=ANY($1::text[]) AND $2=ANY(pages) AND password_hash IS NOT NULL',
+      'SELECT name FROM users WHERE name=ANY($1::text[]) AND $2=ANY(pages) AND password_hash IS NOT NULL AND allow_push',
       [accounts, PHASE2]);
     return rows.map(row => row.name);
+  }
+
+  async setChannels(name, access) {
+    const { telegram, whatsapp, push } = access ?? {};
+    if (![telegram, whatsapp, push].every(value => typeof value === 'boolean')) {
+      throw new UserInputError('Choose permissions for all three channels.');
+    }
+    const user = await one(this.db, `UPDATE users SET allow_telegram=$2,allow_whatsapp=$3,allow_push=$4,updated_ms=$5
+      WHERE name=$1 RETURNING *`, [name, telegram, whatsapp, push, Date.now()]);
+    if (!user) throw new UserInputError('No such user.');
+    return view(user);
   }
 
   /** Creates or updates a user. `password` is optional on update; pages replace the old list. */
