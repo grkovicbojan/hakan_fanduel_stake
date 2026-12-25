@@ -65,7 +65,8 @@ export default function TelegramDialog({ account, close }) {
     run(async () => {
       const { token, chat, enabled, events, minimum, margin, label, projects, photo, video } = form;
       if (form.group && enabled && !await ask({icon:'send',title:'Enable automatic group alerts?',action:'Save and enable',
-        message:<>Send future alerts for the selected projects to <strong>{label}</strong> ({chat})?</>})) return;
+        message:<>Send future alerts for the selected projects to <strong>{label}</strong> ({chat})?
+          {events.includes('value') && <><br/>Phase 2: value bets only, including Milestone estimates. Minimum {minimum}% · FanDuel margin {margin}%.</>}</>})) return;
       reset(await api.saveTelegram(account, { token, chat, enabled, events, label, projects, photo, video, minimum:Number(minimum), margin:Number(margin) }));
       setNote(['info', 'Saved. Use Send test to check delivery.']);
     });
@@ -155,7 +156,7 @@ export default function TelegramDialog({ account, close }) {
             })} /> {title}
           </label>)}
         </div>}
-        <p className="small muted">Only selected events are sent when alerts are on. No model estimates, private restorations or files are sent automatically.</p>
+        <p className="small muted">Only selected events are sent when alerts are on. {form.group && "Milestone estimates are only sent in value-only mode. "}Private restorations and files are never sent automatically.</p>
         <div className="row">
           <button type="submit" className="primary" disabled={!form.dirty}>Save Telegram</button>
           <button type="button" disabled={!form.allowed || !form.eligible || !form.hasToken || form.dirty} onClick={test}>Send test</button>

@@ -49,7 +49,10 @@ export async function createApp({ config, db, fetchImpl, telegramFetch, monitor,
       (!config.login || sessions.get(d.session_id) === d.account)).map(d => d.endpoint));
   };
   const bots = new AccountBots(db, admin, config.telegramKeyFile, telegramFetch);
-  const phase2 = monitor ?? new Monitor((event, keys) => dispatch(event, keys, undefined, pushDevices, bots));
+  const phase2 = monitor ?? new Monitor(
+    (event, keys) => dispatch(event, keys, undefined, pushDevices, bots),
+    (changes, expired) => bots.broadcastValues(changes, expired)
+  );
   const betburger = await createBetBurger({ config, db, fetchImpl });
   const app = express();
   app.disable('x-powered-by');

@@ -46,7 +46,7 @@ const uniqueLine = rows => new Set(mains(rows).map(r => r.line)).size === 1;
 // Show indicative value separately from settlement-verified EV.
 // The inputs contain only full-game NBA player points. Different directions and
 // thresholds can never produce value, even with a confirmed profile.
-export function project(lines, confirmed = false) {
+export function project(lines, confirmed = false, valueCandidates = null) {
   const results = [];
   const games = fixturesByBook(lines,{reference:"fanduel",comparison:"tipico",includeExtras:true});
   for (const {reference:fdGame,comparison:tpGame,paired} of games.values()) {
@@ -61,6 +61,9 @@ export function project(lines, confirmed = false) {
     for (const [key, other] of tp) {
       const fk = aliases.get(key) ?? key;
       const player = fd.get(fk);
+      // Telegram can price a Tipico selection before an ALT (or even the
+      // player's MAIN) is posted. Keep these candidates out of the web feed.
+      if (valueCandidates && player && uniqueLine(other)) collectValues(player,other);
       if (!player || !uniqueLine(player) || !uniqueLine(other)) {
         for (const t of other) add(null, t, false);
         continue;
@@ -93,13 +96,49 @@ export function project(lines, confirmed = false) {
   }
   return results;
 
-  function add(f, t, superseded, kind = "main", reference = f?.line, model = null, inputs = null) {
+  function collectValues(player, other) {
+    const main = mains(player);
+    const reference = main[0]?.line ?? null;
+    if (main.length && (!uniqueLine(player) || !comparableMains(reference, other[0].line))) return;
+    for (const t of other) {
+      const exact = r => r.line === t.line && r.side === t.side;
+      // Compare like for like. Never replace a posted price with a more
+      // attractive estimate, or infer the missing side from a one-sided ALT.
+      const posted = main.find(exact) ?? player.find(r => r.source === "alt" && exact(r));
+      let candidate;
+      if (posted) {
+        candidate = build(posted, t, false, posted.source, reference);
+      } else {
+        const samples = player.filter(r => r.source === "milestone" && r.side === "over");
+        if (samples.length < 3) continue;
+        const inputs = modelInputs(player);
+        const model = estimateCurve(inputs, t.line, t.side);
+        if (!model) continue;
+        const support = model.anchored ? [...samples,...main] : samples;
+        if (support.some(r=>(r.settlement ?? "full-game") !== (t.settlement ?? "full-game"))) continue;
+        const observed = Math.min(...support.map(r=>+new Date(r.last_seen_at)));
+        const estimate = { ...samples[0], side:t.side, line:t.line, odds:null, last_seen_at:observed };
+        candidate = build(estimate, t, false, "alt", reference, model, inputs);
+      }
+      // These candidates have their own freshness boundary, based on all
+      // contributing samples, independent of a displayed MAIN or ALT row.
+      if (candidate.compatible) valueCandidates.set(candidate.bet,{...candidate,key:'value:'+candidate.bet});
+    }
+  }
+
+  function add(...args) {
+    const row = build(...args);
+    results.push(row);
+    return row;
+  }
+
+  function build(f, t, superseded, kind = "main", reference = f?.line, model = null, inputs = null) {
     const base = f ?? t;
     const paired = Boolean(f && t);
     const compatible = paired && f.side === t.side &&
       (f.settlement ?? "full-game") === (t.settlement ?? "full-game");
     const key = [f?.game_id ?? "", t?.game_id ?? "", base.player_key, kind, base.side].join(":");
-    const row = priceRow({
+    return priceRow({
       key, kind, superseded, compatible, delayed:Boolean(base.delayed), verified: confirmed, game: base.game_name, player: base.player_name, playerKey: base.player_key,
       fdGame: f?.game_id ?? null, tpGame: t?.game_id ?? null, start: base.start_time ?? null,
       side: base.side, fdUrl: bookUrl(f), tpUrl: bookUrl(t), reference: reference ?? null,
@@ -108,7 +147,5 @@ export function project(lines, confirmed = false) {
       model, inputs, alreadyFair: Boolean(f?.alreadyFair),
       expires: Math.min(...[f, t].filter(Boolean).map(r => +new Date(r.last_seen_at))) + 600000
     });
-    results.push(row);
-    return row;
   }
 }

@@ -398,3 +398,56 @@ test("a confirmed score change closes both books, never revives them, and does n
   const stored=(await pool.query("SELECT live_at,success_at FROM line_scans WHERE game_id LIKE 'score-%'")).rows;
   assert.ok(stored.length===2 && stored.every(r=>r.live_at && !r.success_at));
 });
+
+test('A milestone-only update can alert before ALT; later corrections do not replay, replace or reach push',async t=>{
+  const {valueAlertFor,valueMessage}=await import('../../src/projects/tipico-phase-2/valueAlerts.js');
+  const {defaults}=await import('../../../shared/marketRules.mjs');
+  const game={teamsKey:'early-game',gameId:'early-fd'};
+  const tipico={...game,gameId:'early-tp'};
+  const values=[];
+  const ordinary=sent.length;
+  let first;
+  monitor.notifyValues=(changes,expired)=>{
+    for (const change of changes) {
+      if (change.row.fdGame!==game.gameId) continue;
+      const alert=valueAlertFor(change,defaults);
+      if (alert && !expired(alert.row)) {
+        first ??= ()=>expired(alert.row);
+        values.push(valueMessage(alert).snapshot);
+      }
+    }
+  };
+  t.after(()=>{monitor.notifyValues=undefined;});
+  await monitor.refresh(true);
+  const samples = odds=>[curve[0],price(14.5,odds,'milestone'),curve[2]];
+  await post('tipico',[price(14.5,2)],tipico);
+  await post('fanduel',samples(1.9),game);
+  assert.equal(values.length,0);
+  await post('fanduel',samples(1.6),game);
+  assert.equal(values.length,1);
+  assert.match(values[0],/Milestone estimate/);
+  assert.match(values[0],/15\+ @ 1\.6000/);
+  assert.equal(first(),false);
+  await post('fanduel',samples(1.61),game);
+  await post('fanduel',[...main(15.5),...samples(1.61)],game);
+  assert.equal(values.length,1);
+  await post('fanduel',[...main(15.5),...samples(1.9)],game);
+  assert.equal(first(),true);
+  assert.equal(values.length,1);
+  await post('fanduel',[...main(15.5),...samples(1.6)],game);
+  assert.equal(values.length,2);
+  await post('fanduel',[...main(15.5),...samples(1.6),price(14.5,2,'alt')],game);
+  assert.equal(values.length,2);
+  await post('fanduel',[...main(15.5),...samples(1.6),price(14.5,1.7,'alt')],game);
+  assert.equal(values.length,3);
+  assert.match(values[2],/FanDuel ALT Over 14\.5 @ 1\.7000/);
+  assert.doesNotMatch(values[2],/Milestone estimate/);
+  await monitor.refresh(true);
+  await monitor.refresh();
+  assert.equal(values.length,3);
+  assert.ok(sent.slice(ordinary).some(e=>e.type==='publication' && e.row.fdGame===game.gameId));
+  assert.equal(sent.slice(ordinary).some(e=>e.type==='value' || e.row.model),false);
+  await post('fanduel',main(16.5),{...game,live:true});
+  await post('tipico',[price(14.5,3)],tipico);
+  assert.equal(values.length,3);
+});

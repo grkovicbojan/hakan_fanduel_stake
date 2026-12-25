@@ -5,11 +5,12 @@ import { PHASE2 } from '../../../../shared/projects.mjs';
 import { all, one } from '../../common/db/portal.js';
 import { UserError } from '../../common/http.js';
 import { deliveryFor, rulesFrom } from './personal.js';
+import { valueAlertFor, valueMessage } from './valueAlerts.js';
 import { defaults } from '../../../../shared/marketRules.mjs';
 import { categories, message } from './notify.js';
 import { sendTelegram, telegram, destinations } from '../../common/telegram.js';
 import { groupRoute, NotificationHistory, WhatsAppDrafts } from '../../common/notifications.js';
-import { groupEvents, projectEvents, isGroup } from '../../../../shared/notificationRules.mjs';
+import { groupEvents, projectEvents, telegramProjectEvents, isGroup } from '../../../../shared/notificationRules.mjs';
 
 // Restoration is private to the browser account. A Telegram chat can be a group.
 const options = Object.fromEntries(Object.entries(categories).filter(([key]) => key !== 'restored'));
@@ -183,10 +184,13 @@ export class AccountBots {
     let routing = null;
     let destination = chat;
     if (group) {
-      const route = groupRoute(body);
+      const route = groupRoute(body, telegramProjectEvents);
+      if (events.includes('value') && events.some(key => Object.hasOwn(projectEvents[PHASE2],key))) {
+        throw new UserError('Value bets only cannot be combined with other Phase 2 events.');
+      }
       if (!route.projects.includes(PHASE2)) route.photo = route.video = false;
       const saved = await one(this.db,'SELECT * FROM account_telegram WHERE admin_name=$1',[target.name]);
-      if (enabled && route.projects.some(id => !events.some(key => Object.hasOwn(projectEvents[id],key)))) {
+      if (enabled && route.projects.some(id => !events.some(key => Object.hasOwn(telegramProjectEvents[id],key)))) {
         throw new UserError('Select an event for each enabled project.');
       }
       if (token || saved?.chat_id !== chat || (enabled && !saved?.enabled)) {
@@ -219,10 +223,11 @@ export class AccountBots {
     return this.settings(name);
   }
 
-  async sendRow(row, text, { file, category='test', subject, project, expires, retryOf, config } = {}) {
+  async sendRow(row, text, { file, category='test', subject, project, expires, retryOf, config, snapshot } = {}) {
     const destination = row.routing?.label ?? row.user_name ?? (row.admin_name===this.premiumOwner ? 'Premium' : 'My Telegram');
-    const retryable = !file && !['share','favorite','watch'].includes(category);
-    const meta = { destination, category, subject, project, revision:row.revision, retryOf,
+    // A short-lived price may have been corrected even before a retry.
+    const retryable = !file && !['share','favorite','watch','value'].includes(category);
+    const meta = { destination, category, subject, project, revision:row.revision, retryOf, snapshot,
       text:retryable ? text : null, expires };
     try {
       await this.history.track(meta, () => sendTelegram(config ?? this.open(row),text,file,this.send));
@@ -386,9 +391,33 @@ export class AccountBots {
     return this.sendLegacy(channel,text,file,category,subject);
   }
 
+  // A dedicated stream avoids exposing forecasts to push, personal, legacy
+  // or Premium subscriptions. Do not wait for a posted ALT or an odds event.
+  async broadcastValues(changes, expired) {
+    const groups = await all(this.db, `SELECT * FROM account_telegram WHERE enabled AND 'value'=ANY(events)
+      AND routing->>'owner'=$1 AND routing->'projects' ? $2`, [this.admin,PHASE2]);
+    const seen = new Set();
+    const attempts = await Promise.allSettled(groups.map(async group => {
+      const config = this.open(group);
+      const deliveries = [];
+      for (const change of changes) {
+        const alert = valueAlertFor(change,group);
+        if (!alert || expired(alert.row)) continue;
+        const key = JSON.stringify([config.token,config.chat,alert.row.bet]);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const {text,subject,snapshot} = valueMessage(alert);
+        deliveries.push(this.sendRow(group,text,{config,project:PHASE2,category:'value',subject,snapshot}));
+      }
+      await Promise.all(deliveries);
+    }));
+    const failed = attempts.find(r=>r.status==='rejected');
+    if (failed) throw failed.reason;
+  }
+
   async broadcast(event, profiles, seen, expired) {
     const rows = await all(this.db, `SELECT t.* FROM account_telegram t LEFT JOIN users u ON u.name=t.user_name
-      WHERE t.enabled AND (t.admin_name=ANY($1::text[]) OR (u.allow_telegram AND u.password_hash IS NOT NULL AND $2=ANY(u.pages))
+      WHERE t.enabled AND NOT ('value'=ANY(t.events)) AND (t.admin_name=ANY($1::text[]) OR (u.allow_telegram AND u.password_hash IS NOT NULL AND $2=ANY(u.pages))
         OR (t.routing->>'owner'=$3 AND t.routing->'projects' ? $2))`,
       [[this.admin,this.premiumOwner], PHASE2, this.admin]);
     const results = await Promise.allSettled(rows.map(async row => {

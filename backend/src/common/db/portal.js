@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS notification_history (
   subject text, status text NOT NULL, reason text, retry_of bigint,
   revision uuid, retry_text text, retry_until timestamptz, claimed boolean NOT NULL DEFAULT false
 );
+ALTER TABLE notification_history ADD COLUMN IF NOT EXISTS value_snapshot text;
 CREATE INDEX IF NOT EXISTS notifications_by_time ON notification_history(at);
 CREATE INDEX IF NOT EXISTS notifications_with_retries ON notification_history(retry_until) WHERE retry_text IS NOT NULL;
 CREATE TABLE IF NOT EXISTS premium_access (

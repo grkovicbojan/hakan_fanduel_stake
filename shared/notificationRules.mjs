@@ -21,6 +21,12 @@ export const projectEvents = {
   [PHASE1]: { p1New: 'New main line difference', p1Line: 'Main line changed', p1Odds: 'Odds changed' },
   [PHASE2]: Object.fromEntries(Object.entries(phase2Events).filter(([k]) => !['watch','favorite','restored'].includes(k)))
 };
-export const groupEvents = Object.assign({}, ...Object.values(projectEvents));
-export const availableEvents = projects => Object.assign({}, ...projects.map(id => projectEvents[id]));
+// Value-only delivery belongs to Telegram groups, never to device subscriptions.
+export const telegramProjectEvents = {
+  ...projectEvents,
+  [PHASE2]: { value: 'Value bets only (MAIN, ALT and Milestone estimates)', ...projectEvents[PHASE2] }
+};
+export const groupEvents = Object.assign({}, ...Object.values(telegramProjectEvents));
+export const availableEvents = (projects, catalog = projectEvents) =>
+  Object.assign({}, ...projects.map(id => catalog[id]));
 export const isGroup = key => key === '~internal' || /^~group-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(key);

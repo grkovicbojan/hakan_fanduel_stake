@@ -11,6 +11,7 @@ import { schema } from "./schema.js";
 const fail = error => logger.error("Phase 2 monitor", { error: error.message });
 const passed = date => date && +new Date(date) <= Date.now();
 const prices = r => [r.fdOdds, r.tpOdds, r.model?.fair];
+const valueInputs = r => [r.kind,r.fdOdds,r.tpOdds,r.alreadyFair,r.inputs];
 const lines = r => [r.fdLine, r.tpLine, r.reference];
 const differs = (a,b,select) => JSON.stringify(select(a)) !== JSON.stringify(select(b));
 
@@ -73,7 +74,9 @@ export class Monitor {
   confirmed = false;
   ready = false;
 
-  constructor(notify) {
+  constructor(notify, notifyValues) {
+    this.notifyValues = notifyValues;
+    this.valueQuotes = new Map();
     this.notify = notify;
     this.changes.setMaxListeners(0);
   }
@@ -138,7 +141,8 @@ export class Monitor {
     }
     // A new complete page may retire an entire ALT section even if the
     // remaining main prices are unchanged.
-    if (page.changed || page.book==="fanduel") this.schedule(() => this.refresh());
+    // Even an unchanged Tipico snapshot may restore an expired price.
+    if (page.changed || page.book==="fanduel" || this.notifyValues) this.schedule(() => this.refresh());
   };
 
   async moves(page) {
@@ -185,9 +189,32 @@ export class Monitor {
       return row.book === "tipico" && (!passed(row.start_time) || row.pre_until>new Date()) && (!closedTeams.has(row.teams_key) ||
         [...this.games.values()].some(g => g.teams_key === row.teams_key && !g.live_at && !passed(g.starts)));
     });
-    const rows = project(active, this.confirmed);
+    const quotes = this.notifyValues ? new Map() : null;
+    const rows = project(active, this.confirmed, quotes);
     this.expiry = new Map(rows.map(r => [r.key,r.expires]));
+    // Both source snapshots are committed. Start time-sensitive delivery
+    // without waiting for the board ledger or blocking the next observation.
+    if (quotes) this.observeValues(quotes, initial);
     await this.save(rows, active, initial);
+  }
+
+  observeValues(quotes, initial) {
+    const previous = this.valueQuotes;
+    this.valueQuotes = quotes;
+    if (initial) return;
+    // The Tipico selection is stable across switches from estimate to ALT or MAIN.
+    const at = new Date();
+    const changes = [];
+    for (const [bet,row] of quotes) {
+      const prior = previous.get(bet);
+      if (!prior || differs(row,prior,valueInputs)) changes.push({row,prior,at});
+    }
+    if (!changes.length) return;
+    const expired = row => {
+      const latest = this.valueQuotes.get(row.bet);
+      return !latest || this.closed(latest) || differs(row,latest,valueInputs);
+    };
+    Promise.resolve().then(()=>this.notifyValues(changes,expired)).catch(fail);
   }
 
   async save(rows, active, initial) {

@@ -6,7 +6,7 @@ import { useConfirmation } from './Confirmation.jsx';
 import { utc } from './format.js';
 import './destinations.css';
 
-const titles={...groupEvents,...phase2Events,share:'Manual quote',video:'Recording',photo:'Screenshot',test:'Test message'};
+const titles={...groupEvents,...phase2Events,value:'Value bet',share:'Manual quote',video:'Recording',photo:'Screenshot',test:'Test message'};
 export default function NotificationHistory() {
   const ask=useConfirmation();
   const [filters,setFilters]=useState({channel:'',project:'',status:''});
@@ -39,7 +39,7 @@ export default function NotificationHistory() {
   return <>
     <div className="row between"><h1>Notification History</h1>
       <button disabled={busy} onClick={()=>{setCursors([]);setRefresh(n=>n+1);setNote('');}}>Refresh</button></div>
-    <p>Last 30 days · Accepted means the provider accepted the request, not that the recipient read it. Failed Telegram text can be retried briefly if the destination has not changed.</p>
+    <p>Last 30 days · Accepted means the provider accepted the request, not that the recipient read it. Eligible failed Telegram text can be retried briefly. Time-sensitive value bets are not replayed.</p>
     <div className="card destinations">
       <div className="grid">
         {filter('project',projects.map(p=>[p.id,p.label]),'Project')}
@@ -51,7 +51,11 @@ export default function NotificationHistory() {
         rows.map(row=><article className="delivery-entry" key={row.id}>
           <div><strong>{row.channel} · {row.destination}</strong><small>#{row.id} · {utc(row.at)}</small></div>
           <div>{titles[row.category] ?? row.category}{row.subject && ' · '+row.subject}
-            <small>{projectById[row.project]?.label ?? 'Administration'}{row.retryOf && ' · Retry of #'+row.retryOf}</small></div>
+            <small>{projectById[row.project]?.label ?? 'Administration'}{row.retryOf && ' · Retry of #'+row.retryOf}</small>
+            {row.valueSnapshot && <details><summary>Prices at detection</summary>
+              <p style={{whiteSpace:'pre-wrap'}}>{row.valueSnapshot}</p>
+            </details>}
+          </div>
           <div><span className={'delivery-status '+(row.status==='Accepted'?'live':'failed')}>{row.status}</span>
             {row.reason && <small>{row.reason}</small>}</div>
           {row.retryable ? <button onClick={()=>retry(row)}>Retry</button> : row.claimed && <small>Retry requested</small>}

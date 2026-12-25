@@ -143,3 +143,39 @@ test('WhatsApp destinations are drafts only and never store credentials or activ
   assert.deepEqual(await bots.whatsapp.update(id),[]);
   assert.equal(mock.sent.length,0);
 });
+
+test('Value-only Phase 2 is exclusive, scoped to groups and independent of other projects and push',async t=>{
+  const {bots,mock,users}=await fixture(t);
+  const slot='~internal';
+  const cfg={...team,enabled:true,events:['value']};
+  await assert.rejects(bots.save(slot,{...cfg,events:['value','movement']}),/cannot be combined/);
+  await assert.rejects(bots.save(slot,{...cfg,projects:[PHASE1]}),/selected projects/);
+  await assert.rejects(bots.save('~premium',cfg),/supported event/);
+  await assert.rejects(bots.save(null,cfg),/supported event/);
+  await users.save('reader',{password:'test-only',pages:[PHASE2]});
+  await assert.rejects(bots.save('reader',cfg),/supported event/);
+  await bots.save(slot,{...cfg,projects:[PHASE2,PHASE1],events:['value','p1New']});
+  await bots.save('~group-'+randomUUID(),cfg);
+  const row={...event.row,kind:'main',side:'under',fdGame:'fd',tpGame:'tp',playerKey:'test',
+    compatible:true,fdOdds:1.8,tpLine:12.5,tpOdds:2,verified:false};
+  const change={at:event.at,row};
+  await bots.broadcast(event,new Map(),new Set(),()=>false);
+  await bots.broadcast({type:'new',...change},new Map(),new Set(),()=>false);
+  await bots.broadcastValues([change],()=>true);
+  await bots.broadcastValues([{...change,account:'reader'}],()=>false);
+  assert.equal(mock.sent.length,0);
+  await bots.broadcastValues([change],()=>false);
+  assert.equal(mock.sent.length,1);
+  assert.match(mock.sent[0].text,/Value \+3\.84%/);
+  assert.match(mock.sent[0].text,/Tipico MAIN Under 12\.5 @ 2\.0000/);
+  assert.match(mock.sent[0].text,/FanDuel MAIN Under 12\.5 @ 1\.8000/);
+  const [entry]=await bots.history.list({project:PHASE2});
+  assert.equal(entry.category,'value');
+  assert.equal(entry.valueSnapshot,mock.sent[0].text);
+  assert.equal(entry.status,'Accepted');
+  mock.fail=true;
+  await assert.rejects(bots.broadcastValues([change],()=>false),/Telegram delivery failed/);
+  const [failure]=await bots.history.list({status:'Failed'});
+  assert.equal(failure.retryable,false);
+  assert.ok(!JSON.stringify(failure).includes(token));
+});

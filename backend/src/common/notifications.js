@@ -4,14 +4,14 @@ import { projectById } from '../../../shared/projects.mjs';
 import { availableEvents } from '../../../shared/notificationRules.mjs';
 import { validPercent } from '../../../shared/marketRules.mjs';
 
-export function groupRoute(input) {
+export function groupRoute(input, catalog) {
   const { projects, photo = false, video = false, events, minimum, margin } = input ?? {};
   const label = typeof input?.label === 'string' ? input.label.trim() : '';
   if (!label || label.length > 80 || /[\r\n]/.test(label)) throw new UserError('Enter a label of up to 80 characters.');
   if (!Array.isArray(projects) || !projects.length || !projects.every(k => typeof k === 'string' && Object.hasOwn(projectById,k))) {
     throw new UserError('Select at least one project.');
   }
-  const permitted = availableEvents(projects);
+  const permitted = availableEvents(projects, catalog);
   if (!Array.isArray(events) || !events.every(k => typeof k === 'string' && Object.hasOwn(permitted,k))) {
     throw new UserError('Choose events from the selected projects.');
   }
@@ -64,10 +64,10 @@ export class NotificationHistory {
       const retry = failure && revision && meta.text && until > Date.now();
       try {
         await this.db.query(`INSERT INTO notification_history
-          (project,channel,destination,category,subject,status,reason,revision,retry_text,retry_until,retry_of)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+          (project,channel,destination,category,subject,status,reason,revision,retry_text,retry_until,retry_of,value_snapshot)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
           [project,channel,destination,category,subject?.slice(0,160),status,reason,revision,
-            retry ? meta.text.slice(0,4000) : null, retry ? new Date(until) : null, retryOf]);
+            retry ? meta.text.slice(0,4000) : null, retry ? new Date(until) : null, retryOf, category==='value' ? meta.snapshot : null]);
       } catch { console.error('Could not record notification outcome.'); }
     }
   }
@@ -76,7 +76,7 @@ export class NotificationHistory {
     if ([before,channel,project,status].some(v=>v!=null && typeof v!=='string')) throw new UserError('Invalid history filter.');
     if (before != null && !/^[1-9]\d{0,15}$/.test(String(before))) throw new UserError('Invalid history cursor.');
     return all(this.db,`SELECT h.id,h.at,h.project,h.channel,h.destination,h.category,h.subject,h.status,h.reason,
-      h.retry_of AS "retryOf", h.claimed,
+      h.retry_of AS "retryOf", h.claimed, h.value_snapshot AS "valueSnapshot",
       (NOT h.claimed AND h.retry_text IS NOT NULL AND h.retry_until>now()
         AND EXISTS(SELECT 1 FROM account_telegram t WHERE t.revision=h.revision)) AS retryable
       FROM notification_history h WHERE ($1::bigint IS NULL OR id<$1)
