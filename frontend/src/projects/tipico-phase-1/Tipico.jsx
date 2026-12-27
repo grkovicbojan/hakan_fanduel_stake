@@ -14,7 +14,7 @@ const signed = (v, digits) => (v == null ? "–" : `${v > 0 ? "+" : ""}${Number(
 const when = (v) => (v ? new Date(v).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "–");
 const ago = (v) => {
   if (!v) return "never";
-  const s = Math.round((Date.now() - new Date(v).getTime()) / 1000);
+  const s = Math.max(0, Math.round((Date.now() - new Date(v).getTime()) / 1000));
   if (s < 90) return `${s} s ago`;
   if (s < 5400) return `${Math.round(s / 60)} min ago`;
   return `${Math.round(s / 3600)} h ago`;

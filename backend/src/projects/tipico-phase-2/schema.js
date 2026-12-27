@@ -30,10 +30,15 @@ CREATE INDEX IF NOT EXISTS p2_active ON p2_results(active) WHERE active;
 CREATE TABLE IF NOT EXISTS p2_hidden (
   account text NOT NULL, key text REFERENCES p2_results(key), PRIMARY KEY(account,key)
 );
+CREATE TABLE IF NOT EXISTS p2_hidden_players (
+  account text NOT NULL, player_key text NOT NULL, player text NOT NULL, hidden_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(account,player_key)
+);
 CREATE TABLE IF NOT EXISTS p2_estimates (
   id bigserial PRIMARY KEY, key text NOT NULL, prediction jsonb NOT NULL, predicted_at timestamptz NOT NULL,
   actual_odds float8, actual_fair float8, resolved_at timestamptz
 );
+CREATE INDEX IF NOT EXISTS p2_estimate_player ON p2_estimates((prediction->>'fdGame'),(prediction->>'playerKey'),predicted_at);
 CREATE INDEX IF NOT EXISTS p2_pending ON p2_estimates(key) WHERE resolved_at IS NULL;
 CREATE TABLE IF NOT EXISTS p2_config (key text PRIMARY KEY, value jsonb NOT NULL);
 CREATE TABLE IF NOT EXISTS p2_push (

@@ -61,69 +61,49 @@ export function project(lines, confirmed = false, valueCandidates = null) {
     for (const [key, other] of tp) {
       const fk = aliases.get(key) ?? key;
       const player = fd.get(fk);
-      // Telegram can price a Tipico selection before an ALT (or even the
-      // player's MAIN) is posted. Keep these candidates out of the web feed.
-      if (valueCandidates && player && uniqueLine(other)) collectValues(player,other);
-      if (!player || !uniqueLine(player) || !uniqueLine(other)) {
+      const main = player ? mains(player) : [];
+      if (!player || !uniqueLine(other) || (main.length && !uniqueLine(player))) {
         for (const t of other) add(null, t, false);
         continue;
       }
-      const main = mains(player);
-      if (!comparableMains(main[0].line,other[0].line)) continue;
+      const reference = main[0]?.line ?? null, target = other[0].line;
+      if (main.length && !comparableMains(reference,target)) continue;
       used.add(fk);
-      const reference = main[0].line, target = other[0].line;
-      const preferred = direction(reference, target);
-      const alternatives = player.filter(r => r.source === "alt" && r.line === target);
-      for (const side of ["over", "under"]) {
-        const f = main.find(r => r.side === side), t = other.find(r => r.side === side);
+      const preferred = reference == null ? null : direction(reference,target);
+      for (const side of ["over","under"]) {
+        const f = main.find(r=>r.side===side), t = other.find(r=>r.side===side);
         if (!f && !t) continue;
-        const alt = preferred && alternatives.find(r => r.side === side);
-        const base = add(f,t,Boolean(alt && t));
-        if (!preferred || !t) continue;
-        if (alt) {
-          add(alt,t,false,"alt",reference);
-        } else if (side === preferred && f) {
-          const inputs = modelInputs(player);
-          const model = estimateCurve(inputs, target, side);
-          if (model) {
-            const candidate = add({ ...f, line: target, odds: null },t,false,"alt",reference,model,inputs);
-            base.estimateKey = candidate.key;
-          }
-        }
+        const matched = t && exactQuote(player,t,main,reference);
+        const hasAlt = matched?.kind==="alt" && !matched.model;
+        const base = add(f,t,Boolean(hasAlt));
+        if (!matched?.compatible) continue;
+        if (valueCandidates) valueCandidates.set(matched.bet,{...matched,key:"value:"+matched.bet});
+        if (matched.kind==="main") continue;
+        // Retain the original MAIN comparison. Its displayed valuation uses
+        // the exact target only; estimates are not selectable FanDuel prices.
+        if (matched.model && f && side===preferred) base.estimateKey=matched.key;
+        results.push(matched);
       }
     }
     for (const [key, player] of fd) if (!used.has(key)) for (const f of mains(player)) add(f, null, false);
   }
   return results;
 
-  function collectValues(player, other) {
-    const main = mains(player);
-    const reference = main[0]?.line ?? null;
-    if (main.length && (!uniqueLine(player) || !comparableMains(reference, other[0].line))) return;
-    for (const t of other) {
-      const exact = r => r.line === t.line && r.side === t.side;
-      // Compare like for like. Never replace a posted price with a more
-      // attractive estimate, or infer the missing side from a one-sided ALT.
-      const posted = main.find(exact) ?? player.find(r => r.source === "alt" && exact(r));
-      let candidate;
-      if (posted) {
-        candidate = build(posted, t, false, posted.source, reference);
-      } else {
-        const samples = player.filter(r => r.source === "milestone" && r.side === "over");
-        if (samples.length < 3) continue;
-        const inputs = modelInputs(player);
-        const model = estimateCurve(inputs, t.line, t.side);
-        if (!model) continue;
-        const support = model.anchored ? [...samples,...main] : samples;
-        if (support.some(r=>(r.settlement ?? "full-game") !== (t.settlement ?? "full-game"))) continue;
-        const observed = Math.min(...support.map(r=>+new Date(r.last_seen_at)));
-        const estimate = { ...samples[0], side:t.side, line:t.line, odds:null, last_seen_at:observed };
-        candidate = build(estimate, t, false, "alt", reference, model, inputs);
-      }
-      // These candidates have their own freshness boundary, based on all
-      // contributing samples, independent of a displayed MAIN or ALT row.
-      if (candidate.compatible) valueCandidates.set(candidate.bet,{...candidate,key:'value:'+candidate.bet});
-    }
+  function exactQuote(player,t,main,reference) {
+    const exact = r => r.line === t.line && r.side === t.side;
+    // A posted exact price always supersedes the computed side.
+    const posted = main.find(exact) ?? player.find(r=>r.source==="alt" && exact(r));
+    if (posted) return build(posted,t,false,posted.source,reference);
+    const opposite = t.side==="under" && player.find(r=>r.source==="alt" && r.side==="over" && r.line===t.line);
+    const samples = player.filter(r=>r.source==="milestone" && r.side==="over");
+    const inputs = modelInputs(player);
+    if (opposite) inputs.opposite = opposite.odds;
+    const model = estimateCurve(inputs,t.line,t.side);
+    if (!model) return null;
+    const support = opposite ? [opposite] : [...samples,...main];
+    if (support.some(r=>(r.settlement ?? "full-game") !== (t.settlement ?? "full-game"))) return null;
+    const last_seen_at = Math.min(...support.map(r=>+new Date(r.last_seen_at)));
+    return build({...support[0], side:t.side, line:t.line, odds:null, last_seen_at},t,false,"alt",reference,model,inputs);
   }
 
   function add(...args) {
@@ -140,7 +120,7 @@ export function project(lines, confirmed = false, valueCandidates = null) {
     const key = [f?.game_id ?? "", t?.game_id ?? "", base.player_key, kind, base.side].join(":");
     return priceRow({
       key, kind, superseded, compatible, delayed:Boolean(base.delayed), verified: confirmed, game: base.game_name, player: base.player_name, playerKey: base.player_key,
-      fdGame: f?.game_id ?? null, tpGame: t?.game_id ?? null, start: base.start_time ?? null,
+      fdGame: f?.game_id ?? null, tpGame: t?.game_id ?? null, start: base.start_time ?? t?.start_time ?? null,
       side: base.side, fdUrl: bookUrl(f), tpUrl: bookUrl(t), reference: reference ?? null,
       fdLine: f?.line ?? null, fdOdds: f?.odds ?? null, tpLine: t?.line ?? null, tpOdds: t?.odds ?? null,
       lineDiff: paired ? t.line - f.line : null, oddsDiff: paired && !model ? t.odds - f.odds : null,

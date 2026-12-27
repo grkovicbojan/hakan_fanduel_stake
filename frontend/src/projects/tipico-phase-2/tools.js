@@ -11,7 +11,7 @@ export function elapsed(value, now) {
   return Math.floor(s / 3600) + "h " + Math.floor(s % 3600 / 60) + "m";
 }
 export function orderBy(field, direction) {
-  const value = row => ["start","changedAt","firstAt"].includes(field) ? Date.parse(row[field]) :
+  const value = row => ["start","changedAt","firstAt"].includes(field) ? Date.parse(field==="changedAt" ? row.valueAt ?? row.changedAt : row[field]) :
     field === "ev" || field === "value" || row[field] == null ? row[field] : Math.abs(row[field]);
   return (a, b) => {
     const x = value(a), y = value(b);

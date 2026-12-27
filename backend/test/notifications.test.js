@@ -26,9 +26,11 @@ async function fixture(t) {
     if (action==='getMe') return respond({id:100,is_bot:true,username:'test_bot'});
     if (action==='getChat') return respond({id:Number(chat),type:chat.startsWith('-')?'group':'private',title:'Team'});
     if (action==='getChatMember') return respond({status:'administrator',user:{id:Number(init.body.get('user_id'))}});
-    assert.ok(['sendMessage','sendDocument'].includes(action));
+    assert.ok(['sendMessage','sendDocument','sendPhoto'].includes(action));
     if (mock.fail) throw new Error('Do not log '+url);
     mock.sent.push({chat,text:init.body.get('text')});
+    mock.lastBody=init.body;
+    mock.method=action;
     return respond(true);
   });
   return {db,bots,mock,users:new Users(db)};
@@ -144,20 +146,24 @@ test('WhatsApp destinations are drafts only and never store credentials or activ
   assert.equal(mock.sent.length,0);
 });
 
-test('Value-only Phase 2 is exclusive, scoped to groups and independent of other projects and push',async t=>{
+test('Value-only Phase 2 is exclusive per subscription and independent of other projects and push',async t=>{
   const {bots,mock,users}=await fixture(t);
   const slot='~internal';
-  const cfg={...team,enabled:true,events:['value']};
+  const cfg={...team,enabled:true,events:['value'],updates:{format:'text'}};
   await assert.rejects(bots.save(slot,{...cfg,events:['value','movement']}),/cannot be combined/);
   await assert.rejects(bots.save(slot,{...cfg,projects:[PHASE1]}),/selected projects/);
   await assert.rejects(bots.save('~premium',cfg),/supported event/);
-  await assert.rejects(bots.save(null,cfg),/supported event/);
+  await assert.rejects(bots.save(null,{...cfg,events:['value','watch']}),/cannot be combined/);
   await users.save('reader',{password:'test-only',pages:[PHASE2]});
-  await assert.rejects(bots.save('reader',cfg),/supported event/);
+  await bots.save('reader',{...cfg,enabled:false});
+  const personal=await bots.subscriptions('reader',{events:['value'],enabled:false,minimum:105,margin:0,updates:{useLevels:true,levels:[5,110]}});
+  assert.equal(personal.minimum,105);
+  assert.deepEqual(personal.updates.levels,[5,110]);
+  assert.equal(personal.enabled,false);
   await bots.save(slot,{...cfg,projects:[PHASE2,PHASE1],events:['value','p1New']});
   await bots.save('~group-'+randomUUID(),cfg);
   const row={...event.row,kind:'main',side:'under',fdGame:'fd',tpGame:'tp',playerKey:'test',
-    compatible:true,fdOdds:1.8,tpLine:12.5,tpOdds:2,verified:false};
+    compatible:true,fdOdds:1.8,tpLine:12.5,tpOdds:2,verified:false,bet:'test-12.5-under'};
   const change={at:event.at,row};
   await bots.broadcast(event,new Map(),new Set(),()=>false);
   await bots.broadcast({type:'new',...change},new Map(),new Set(),()=>false);
@@ -166,16 +172,91 @@ test('Value-only Phase 2 is exclusive, scoped to groups and independent of other
   assert.equal(mock.sent.length,0);
   await bots.broadcastValues([change],()=>false);
   assert.equal(mock.sent.length,1);
-  assert.match(mock.sent[0].text,/Value \+3\.84%/);
-  assert.match(mock.sent[0].text,/Tipico MAIN Under 12\.5 @ 2\.0000/);
-  assert.match(mock.sent[0].text,/FanDuel MAIN Under 12\.5 @ 1\.8000/);
+  assert.match(mock.sent[0].text,/\+3\.84% VALUE/);
+  assert.match(mock.sent[0].text,/Tipico Odds: <b>2\.00/);
+  assert.match(mock.sent[0].text,/Fair Odds: <b>1\.9260/);
   const [entry]=await bots.history.list({project:PHASE2});
   assert.equal(entry.category,'value');
-  assert.equal(entry.valueSnapshot,mock.sent[0].text);
+  assert.match(entry.valueSnapshot,/FanDuel MAIN Under 12\.5 @ 1\.8000/);
+  assert.doesNotMatch(mock.sent[0].text,/Margin|Observed|https:/);
   assert.equal(entry.status,'Accepted');
   mock.fail=true;
-  await assert.rejects(bots.broadcastValues([change],()=>false),/Telegram delivery failed/);
+  await assert.rejects(bots.broadcastValues([{...change,row:{...row,tpOdds:2.2}}],()=>false),/Telegram delivery failed/);
   const [failure]=await bots.history.list({status:'Failed'});
   assert.equal(failure.retryable,false);
   assert.ok(!JSON.stringify(failure).includes(token));
+});
+
+test('Value updates serialize per destination, survive restart and advance only after acceptance', async t=>{
+  const {db,bots,mock}=await fixture(t);
+  const updates={format:'text',useRise:true,rise:1,zone:'Europe/Berlin',decreases:true,useDrop:true,drop:1.5};
+  const cfg={...team,enabled:true,events:['value'],margin:0,updates};
+  const slot='~internal';
+  const saved=await bots.save(slot,cfg);
+  assert.equal(saved.updates.drop,1.5);
+  const tick=(v,client=bots,side='under')=>client.broadcastValues([{at:new Date(),row:{
+    ...event.row,kind:'main',side,fdGame:'36468731',tpGame:'736736810',playerKey:'test',
+    start:'2026-12-28T01:00:00Z',bet:'selection:'+side,compatible:true,
+    fdOdds:2,tpLine:12.5,tpOdds:2*(1+v/100),game:'A & B @ C',player:'A <B>',
+    fdUrl:'https://sportsbook.fanduel.com/basketball/nba/a-@-b-36468731',
+    tpUrl:'https://sports.tipico.de/de/alle/basketball/usa/nba/event/736736810?t=match&eventPanelMode=2'
+  }}],()=>false);
+  await tick(1.99);
+  assert.equal(mock.sent.length,0);
+  await Promise.all([tick(2),tick(2),tick(2)]);
+  assert.equal(mock.sent.length,1);
+  const body=mock.lastBody;
+  assert.equal(body.get('parse_mode'),'HTML');
+  assert.deepEqual(JSON.parse(body.get('link_preview_options')),{is_disabled:true});
+  assert.match(body.get('text'),/28\.12\.2026 · 02:00/);
+  assert.match(body.get('text'),/A &lt;B&gt;/);
+  assert.doesNotMatch(body.get('text'),/Margin|Observed|https:|Estimated/);
+  const keyboard=JSON.parse(body.get('reply_markup')).inline_keyboard;
+  assert.equal(keyboard.length,1);
+  assert.deepEqual(keyboard[0].map(b=>b.style),['primary','success']);
+  assert.ok(keyboard[0][0].url.includes('36468731?tab=player-points'));
+  assert.ok(keyboard[0][1].url.includes('/event/736736810?'));
+  await tick(2.5); await tick(2.99);
+  assert.equal(mock.sent.length,1);
+  mock.fail=true;
+  await assert.rejects(tick(3),/Telegram delivery failed/);
+  mock.fail=false;
+  const restarted=new AccountBots(db,'owner',bots.keyFile,bots.send);
+  await tick(3.1,restarted);
+  assert.equal(mock.sent.length,2);
+  assert.match(mock.sent.at(-1).text,/🔄 <b>VALUE UPDATE<\/b>\n<b>\+2\.00% → \+3\.10%/);
+  await tick(2.5,restarted); await tick(1.6,restarted);
+  assert.equal(mock.sent.length,3);
+  assert.match(mock.sent.at(-1).text,/3\.10% → \+1\.60%/);
+  await bots.save(slot,{...cfg,token:'',updates:{...updates,format:'photo',rise:2}});
+  await tick(2.7,restarted);
+  assert.equal(mock.sent.length,3);
+  await tick(4.5,restarted);
+  assert.equal(mock.method,'sendPhoto');
+  assert.ok(mock.lastBody.get('photo').size>1000);
+  assert.match(mock.lastBody.get('caption'),/VALUE UPDATE/);
+  await tick(4.5,restarted,'over');
+  assert.doesNotMatch(mock.lastBody.get('caption'),/VALUE UPDATE/);
+  assert.equal(mock.sent.length,5);
+  await assert.rejects(bots.save(slot,{...cfg,updates:{rise:-1}}),/Check the Value/);
+});
+
+test('An accepted pre-upgrade Value remains the baseline; failed and unrelated records do not replace it', async t=>{
+  const {bots,db,mock}=await fixture(t);
+  const slot='~internal';
+  await bots.save(slot,{...team,minimum:2,margin:0,enabled:true,events:['value'],updates:{format:'text'}});
+  const {rows:[{revision}]}=await db.query('SELECT revision FROM account_telegram');
+  for (const [value,side,status] of [[2.29,'Under','Accepted'],[9,'Over','Accepted'],[5,'Under','Failed']]) {
+    const snapshot='Value +'+value+'% · Alperen Sengun · '+side+' 21.5\nOklahoma City Thunder @ Houston Rockets · Player Points\nTipico MAIN';
+    await db.query(`INSERT INTO notification_history(project,channel,destination,category,subject,status,revision,value_snapshot)
+      VALUES($1,'Telegram','Team','value','Sengun',$2,$3,$4)`,[PHASE2,status,revision,snapshot]);
+  }
+  const row={bet:'exact-selection',kind:'main',side:'under',fdGame:'123',tpGame:'456',playerKey:'alperensengun',
+    player:'Alperen Sengun',game:'Oklahoma City Thunder @ Houston Rockets',start:new Date(Date.now()+3600000),
+    compatible:true,fdLine:21.5,tpLine:21.5,fdOdds:2,tpOdds:2*1.0229};
+  const deliver = obj=>bots.broadcastValues([{row:obj,at:new Date()}],()=>false);
+  await deliver(row);
+  assert.equal(mock.sent.length,0);
+  await deliver({...row,tpOdds:2*1.0329});
+  assert.match(mock.sent[0].text,/2\.29% → \+3\.29%/);
 });

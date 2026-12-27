@@ -93,15 +93,22 @@ test("1,3,7,8: first seen, replacement of estimate with actual ALT, main unchang
   assert.equal(actual.firstAt,predictionAt.toISOString());
   assert.ok(actual.changedAt>predictionAt.toISOString());
   assert.equal(actual.model,null);
-  assert.equal(sent.at(-1).type,"alt");
+  assert.equal(sent.filter(e=>e.row.side==="over").at(-1).type,"alt");
   assert.equal(actual.reference,15.5);
   assert.ok((await json("/board")).rows.some(r=>r.superseded && !r.relevant && r.ev===null));
   const h=await json("/history?game=fanduel&player=dylanharper");
   assert.deepEqual(h.prices.map(p => [p.source,p.line,p.over,p.under]),
     [["main",15.5,1.7,1.8],["alt",14.5,1.7,null]]);
   assert.deepEqual((await json("/history?game=other&player=dylanharper")).prices,[]);
-  assert.equal(h.estimates[0].actual_odds,1.7);
-  assert.equal(h.estimates[0].prediction.model.method,"main-milestone-logit-v2");
+  const resolved=h.estimates.find(e=>e.prediction.side==="over");
+  assert.equal(resolved.actual_odds,1.7);
+  assert.equal(resolved.actual_fair,1.7*1.07);
+  assert.ok(resolved.resolved_at>resolved.predicted_at);
+  assert.deepEqual(resolved.prediction.inputs.main,[15.5,1.7,1.8]);
+  assert.equal(resolved.prediction.inputs.milestones.length,3);
+  const archive=await json("/estimates?q=Harper");
+  assert.ok(archive.some(r=>r.prediction.side==="over" && r.actual_odds===1.7));
+  assert.equal(resolved.prediction.model.method,"main-milestone-logit-v2");
 });
 test("9: hide per account, restore manually, auto-restore on either book and reject stale requests",async () => {
   await post("fanduel",main(15.5));
@@ -399,19 +406,20 @@ test("a confirmed score change closes both books, never revives them, and does n
   assert.ok(stored.length===2 && stored.every(r=>r.live_at && !r.success_at));
 });
 
-test('A milestone-only update can alert before ALT; later corrections do not replay, replace or reach push',async t=>{
+test('A milestone-only update can alert before ALT; the last accepted Value survives repricing and push is independent',async t=>{
   const {valueAlertFor,valueMessage}=await import('../../src/projects/tipico-phase-2/valueAlerts.js');
   const {defaults}=await import('../../../shared/marketRules.mjs');
   const game={teamsKey:'early-game',gameId:'early-fd'};
   const tipico={...game,gameId:'early-tp'};
   const values=[];
   const ordinary=sent.length;
-  let first;
+  let first,last;
   monitor.notifyValues=(changes,expired)=>{
     for (const change of changes) {
       if (change.row.fdGame!==game.gameId) continue;
-      const alert=valueAlertFor(change,defaults);
+      const alert=valueAlertFor(change,defaults,last);
       if (alert && !expired(alert.row)) {
+        last=alert.row.value;
         first ??= ()=>expired(alert.row);
         values.push(valueMessage(alert).snapshot);
       }
@@ -435,19 +443,72 @@ test('A milestone-only update can alert before ALT; later corrections do not rep
   assert.equal(first(),true);
   assert.equal(values.length,1);
   await post('fanduel',[...main(15.5),...samples(1.6)],game);
-  assert.equal(values.length,2);
+  assert.equal(values.length,1);
   await post('fanduel',[...main(15.5),...samples(1.6),price(14.5,2,'alt')],game);
-  assert.equal(values.length,2);
+  assert.equal(values.length,1);
   await post('fanduel',[...main(15.5),...samples(1.6),price(14.5,1.7,'alt')],game);
-  assert.equal(values.length,3);
-  assert.match(values[2],/FanDuel ALT Over 14\.5 @ 1\.7000/);
-  assert.doesNotMatch(values[2],/Milestone estimate/);
+  assert.equal(values.length,1);
+  await post('tipico',[price(14.5,2.25)],tipico);
+  assert.equal(values.length,2);
+  assert.match(values[1],/FanDuel ALT Over 14\.5 @ 1\.7000/);
+  assert.doesNotMatch(values[1],/Milestone estimate/);
   await monitor.refresh(true);
   await monitor.refresh();
-  assert.equal(values.length,3);
+  assert.equal(values.length,2);
   assert.ok(sent.slice(ordinary).some(e=>e.type==='publication' && e.row.fdGame===game.gameId));
-  assert.equal(sent.slice(ordinary).some(e=>e.type==='value' || e.row.model),false);
+  assert.equal(sent.slice(ordinary).some(e=>e.type==='value'),false);
+  assert.ok(sent.slice(ordinary).some(e=>e.type==='forecast'));
   await post('fanduel',main(16.5),{...game,live:true});
   await post('tipico',[price(14.5,3)],tipico);
-  assert.equal(values.length,3);
+  assert.equal(values.length,2);
+});
+
+test("Player visibility is private, survives new prices and ALT replacement, and restores both sides in one action",async()=>{
+  const fixture={teamsKey:"visibility-test",gameId:"visibility-fd"};
+  const tp={...fixture,gameId:"visibility-tp"};
+  await post("fanduel",[...main(15.5),...curve],fixture);
+  await post("tipico",main(14.5,2),tp);
+  const listed=async user=>(await json("/board",null,user)).rows.filter(r=>r.fdGame===fixture.gameId);
+  assert.ok((await listed("first")).length>=2);
+  const body={hidden:true,playerKey:"dylanharper"};
+  await json("/player-visibility",body);
+  assert.equal((await listed("first")).length,0);
+  assert.ok((await listed("second")).length>=2);
+  await post("fanduel",[...main(16.5),...curve,price(14.5,1.70,"alt")],fixture);
+  assert.equal((await listed("first")).length,0);
+  assert.equal((await json("/board")).hiddenPlayers.length,1);
+  await json("/player-visibility",{...body,hidden:false});
+  const restored=await listed("first");
+  assert.ok(restored.some(r=>r.kind==="alt" && !r.model && r.mainDiff===-2));
+  assert.deepEqual(restored.filter(r=>r.kind==="main").map(r=>r.side).sort(),["over","under"]);
+});
+
+test("Sengun 18:35: copied 21.5 odds on a new 20.5 line cannot create a false +4.94% alert",async t=>{
+  const fixture={teamsKey:"okc-hou",gameId:"36468731"};
+  const name=r=>({...r,playerName:"Alperen Sengun",playerKey:"alperensengun"});
+  const oldUnder=1+100/128;
+  const nextUnder=1+100/102;
+  const pair=(line,over,under,alt)=>[price(line,over),price(line,under,"main","under"),price(20.5,alt,"alt")].map(name);
+  const {valueAlertFor}=await import("../../src/projects/tipico-phase-2/valueAlerts.js");
+  const values=[];
+  monitor.notifyValues=(changes,expired)=>{
+    for (const e of changes) if (e.row.fdGame===fixture.gameId && !expired(e.row) &&
+      valueAlertFor(e,{minimum:2,margin:7})) values.push(e.row);
+  };
+  t.after(()=>{monitor.notifyValues=undefined;});
+  await post("fanduel",pair(21.5,2,oldUnder,1+100/130),fixture);
+  await post("tipico",[price(20.5,1.7),price(20.5,2,"main","under")].map(name),{...fixture,gameId:"736736810"});
+  const blocked={...fixture,quick:true};
+  await post("fanduel",pair(20.5,2,oldUnder,1+100/130),blocked);
+  await post("fanduel",pair(20.5,2,oldUnder,1+100/130),blocked);
+  const current=async()=> (await json("/board")).rows.filter(r=>r.fdGame===fixture.gameId);
+  assert.equal((await current()).length,0);
+  await post("fanduel",pair(20.5,1.8,nextUnder,oldUnder),blocked);
+  const under=(await current()).find(r=>r.side==="under" && r.kind==="main");
+  assert.equal(under.fdOdds,nextUnder);
+  assert.ok(under.value<0);
+  assert.equal(under.relevant,false);
+  assert.equal(values.some(r=>r.side==="under" && r.fdLine===20.5 && r.fdOdds===oldUnder),false);
+  const h=await json("/history?game=36468731&player=alperensengun");
+  assert.deepEqual(h.moves.map(r=>[r.fdLine,r.under]),[[21.5,oldUnder],[20.5,nextUnder]]);
 });

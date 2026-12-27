@@ -41,3 +41,24 @@ export async function screenTipico(client, gameId, teamsKey, at, rows) {
   }
   return held;
 }
+
+// The page can replace both line labels before it replaces either price.
+// Never treat a copied pair on a new line as an immediately tradable quote.
+// A changed pair, a corroborating ALT, or a subsequent complete read confirms it.
+export function switchingPlayers(rows, existing, quick, pending = []) {
+  const groups = Map.groupBy(rows.filter(r => r.market === "points"), r => r.playerKey);
+  const old = Map.groupBy([...existing.values()].filter(r => !r.gone_at && r.market === "points" && r.source === "main"), r => r.player_key);
+  const hold = new Set();
+  for (const [key,quotes] of groups) {
+    const main = quotes.filter(r=>r.source==="main");
+    if (!main.length) continue;
+    if (new Set(main.map(r=>r.line)).size!==1) { hold.add(key); continue; }
+    const previous = old.get(key);
+    if (!previous?.length || previous.some(r=>r.line===main[0].line)) continue;
+    if (!main.every(r=>previous.some(p=>p.side===r.side && p.odds===r.odds))) continue;
+    const alt = quotes.filter(r=>r.source==="alt" && r.line===main[0].line);
+    const confirmed = alt.some(a=>main.some(m=>m.side===a.side && m.odds===a.odds));
+    if (!confirmed && (quick || (alt.length && !pending?.includes(key)))) hold.add(key);
+  }
+  return hold;
+}

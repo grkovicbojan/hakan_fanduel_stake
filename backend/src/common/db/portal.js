@@ -43,6 +43,7 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS allow_push boolean NOT NULL DEFAULT t
 ALTER TABLE users ADD COLUMN IF NOT EXISTS allow_whatsapp boolean NOT NULL DEFAULT false;
 ALTER TABLE account_telegram ADD COLUMN IF NOT EXISTS revision uuid NOT NULL DEFAULT gen_random_uuid();
 ALTER TABLE account_telegram ADD COLUMN IF NOT EXISTS routing jsonb;
+ALTER TABLE account_telegram ADD COLUMN IF NOT EXISTS value_rules jsonb;
 
 CREATE TABLE IF NOT EXISTS whatsapp_drafts (
   id uuid PRIMARY KEY, owner text NOT NULL, settings jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now()
@@ -54,6 +55,10 @@ CREATE TABLE IF NOT EXISTS notification_history (
   revision uuid, retry_text text, retry_until timestamptz, claimed boolean NOT NULL DEFAULT false
 );
 ALTER TABLE notification_history ADD COLUMN IF NOT EXISTS value_snapshot text;
+ALTER TABLE notification_history ADD COLUMN IF NOT EXISTS value_key text;
+ALTER TABLE notification_history ADD COLUMN IF NOT EXISTS value_amount float8;
+CREATE INDEX IF NOT EXISTS telegram_value_last ON notification_history(value_key,id DESC)
+  WHERE status='Accepted' AND value_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS notifications_by_time ON notification_history(at);
 CREATE INDEX IF NOT EXISTS notifications_with_retries ON notification_history(retry_until) WHERE retry_text IS NOT NULL;
 CREATE TABLE IF NOT EXISTS premium_access (

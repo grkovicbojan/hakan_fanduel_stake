@@ -28,13 +28,13 @@ export function DestinationRules({form,change}) {
         </label>)}
       </div>}
       {p.id===PHASE2 && valueOnly && <p className="small">
-        Alert when the same line and side first meet the minimum. If no matching FanDuel price is posted, use a labeled Milestone estimate without waiting for ALT. Device push is unchanged.
+        Use matching FanDuel prices first, then a calculated price when supported. Device push is unchanged.
       </p>}
     </div>)}
-    <div className="grid">
+    {!valueOnly && <div className="grid">
       <label>Minimum value (%)<input required type="number" min="0" step="any" value={form.minimum} onChange={e=>change({minimum:e.target.value})}/></label>
       <label>FanDuel margin (%)<input required type="number" min="0" step="any" value={form.margin} onChange={e=>change({margin:e.target.value})}/></label>
-    </div>
+    </div>}
     <p className="small muted">The minimum applies to BetBurger percentages, Sportsbook above 100% and Phase 2 matching lines. Margin only adjusts Phase 2 prices. {valueOnly ? 'A line difference alone never triggers a value alert.' : 'Different lines have no value threshold.'}</p>
     {form.projects.includes(PHASE2) && <>
       <h3>Manual evidence sharing · Phase 2</h3>

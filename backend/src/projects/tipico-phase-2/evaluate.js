@@ -20,6 +20,7 @@ export function replayForecasts(samples, observations) {
       if (o.event==="gone" || !(o.odds>1)) active.delete(id); else active.set(id,o);
     }
     const model=estimateCurve({
+      opposite:r.inputs?.opposite,
       main:[r.reference,active.get("main:over:"+r.reference)?.odds,active.get("main:under:"+r.reference)?.odds],
       milestones:[...active.values()].filter(o=>o.source==="milestone" && o.side==="over").map(o=>[o.line,o.odds])
     },r.fdLine,r.side);

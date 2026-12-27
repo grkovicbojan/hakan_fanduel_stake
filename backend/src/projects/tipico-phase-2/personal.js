@@ -11,20 +11,32 @@ export function rulesFrom(input) {
 }
 
 export async function personal(account) {
-  const [settings, favorites, watch] = await Promise.all([
+  const [settings, favorites, watch, hiddenPlayers] = await Promise.all([
     pool.query("SELECT minimum,margin FROM p2_preferences WHERE account=$1",[account]),
     pool.query("SELECT bet, snapshot, alerts, threshold, added_at FROM p2_favorites WHERE account=$1 ORDER BY added_at DESC",[account]),
-    pool.query("SELECT player_key, player, alerts, markets, added_at FROM p2_watch WHERE account=$1 ORDER BY added_at DESC",[account])
+    pool.query("SELECT player_key, player, alerts, markets, added_at FROM p2_watch WHERE account=$1 ORDER BY added_at DESC",[account]),
+    pool.query("SELECT player_key,player,hidden_at FROM p2_hidden_players WHERE account=$1 ORDER BY hidden_at DESC",[account])
   ]);
-  return { rules:settings.rows[0] ?? defaults, favorites:favorites.rows, watch:watch.rows };
+  return { rules:settings.rows[0] ?? defaults, favorites:favorites.rows, watch:watch.rows, hiddenPlayers:hiddenPlayers.rows };
 }
 
 export function personalize(rows, rules) {
   const priced = rows.map(r => priceRow(r,rules));
   const models = new Map(priced.filter(r=>r.model).map(r=>[r.key,r]));
-  return priced.filter(r=>!r.inputs && !r.model).map(r=>{
-    const prediction = models.get(r.estimateKey);
-    if (prediction) r.estimate = { model:prediction.model, fair:prediction.fair, value:prediction.value };
+  const attached = new Set(priced.map(r=>r.estimateKey).filter(Boolean));
+  return priced.filter(r=>!r.inputs || (r.model && !attached.has(r.key))).map(r=>{
+    const prediction = r.model ? r : models.get(r.estimateKey);
+    if (prediction && prediction.bet===r.bet && prediction.compatible) {
+      r.estimate = { model:prediction.model, fair:prediction.fair, value:prediction.value, inputs:prediction.inputs };
+      r.fair=prediction.fair;
+      r.value=prediction.value;
+      // The presentation value belongs to the target, not to the original
+      // pair of different posted lines.
+      r.ev=r.equal ? prediction.ev : null;
+      r.valueAt=prediction.changedAt;
+      r.relevant=meets(r.value,rules.minimum);
+      r.hidden=Boolean(r.hidden || prediction.hidden);
+    }
     return r;
   });
 }
@@ -45,6 +57,17 @@ export function mountPersonal(router, route, monitor) {
     const {margin,minimum}=rulesFrom(req.body);
     await pool.query(`INSERT INTO p2_preferences(account,margin,minimum) VALUES ($1,$2,$3)
       ON CONFLICT(account) DO UPDATE SET margin=$2,minimum=$3`,[req.account,margin,minimum]);
+    changed(res);
+  }));
+  router.post("/player-visibility",route(async(req,res)=>{
+    const {playerKey,hidden}=req.body;
+    if (typeof playerKey!=="string" || !playerKey || typeof hidden!=="boolean") throw new UserError("Choose a player.");
+    if (hidden) {
+      const result=await pool.query(`INSERT INTO p2_hidden_players(account,player_key,player)
+        SELECT $1,$2,data->>'player' FROM p2_results WHERE active AND data->>'playerKey'=$2 LIMIT 1
+        ON CONFLICT(account,player_key) DO UPDATE SET player=excluded.player`,[req.account,playerKey]);
+      if (!result.rowCount) throw new UserError("Player no longer available. Refresh and try again.");
+    } else await pool.query("DELETE FROM p2_hidden_players WHERE account=$1 AND player_key=$2",[req.account,playerKey]);
     changed(res);
   }));
   router.post("/favorites", route(async(req,res)=>{
@@ -93,6 +116,7 @@ export function mountPersonal(router, route, monitor) {
 // A threshold is a crossing, not a recurring alert on every price above it.
 export function deliveryFor(event, selected, profile = {}, premium = false) {
   const { type, row, prior } = event;
+  if (profile.playerHidden) return null;
   if (type==="favoriteStatus") {
     return !premium && profile.favorite?.bet===row.bet && selected.includes("favorite")
       ? {...event,type:"favorite"} : null;
@@ -101,6 +125,23 @@ export function deliveryFor(event, selected, profile = {}, premium = false) {
     if (premium || !profile.watch || !selected.includes("watch")) return null;
     const details=row.details.filter(c=>profile.markets?.includes(c.kind));
     return details.length ? {...event,type:"watch",row:{...row,details}} : null;
+  }
+  if (type==="forecast" && row.model && !premium && !profile.hidden && !row.superseded) {
+    const rules=profile.rules ?? defaults;
+    const priced=priceRow(row,rules);
+    if (!priced.model) return null;
+    const old=prior && priceRow(prior,rules);
+    const favorite=profile.favorite;
+    if (favorite?.bet===priced.bet && selected.includes("favorite") &&
+        (favorite.threshold==null || (meets(priced.value,favorite.threshold) &&
+          (!old || old.bet!==priced.bet || !meets(old.value,favorite.threshold))))) {
+      return {...event,type:"favorite",row:priced};
+    }
+    if (!meets(priced.value,rules.minimum)) return null;
+    const fresh=!old || old.bet!==priced.bet || !meets(old.value,rules.minimum);
+    const candidates=[...(fresh ? ["forecast","new"] : []), ...(event.also ?? [])];
+    const category=candidates.find(k=>selected.includes(k));
+    return category ? {...event,type:category,row:priced} : null;
   }
   if (row.model || row.superseded) return null;
   if (["movement","publication","fdodds"].includes(type)) {
@@ -137,14 +178,16 @@ export async function recipientProfiles(event) {
     SELECT account FROM p2_preferences
     UNION SELECT account FROM p2_favorites WHERE bet=$1 AND alerts
     UNION SELECT account FROM p2_watch WHERE player_key=$2 AND alerts
+    UNION SELECT account FROM p2_hidden_players WHERE player_key=$2
     UNION SELECT account FROM p2_hidden WHERE key=$3)
-    SELECT t.account,p.margin,p.minimum,f.bet,f.threshold,w.player_key,w.markets,h.key
+    SELECT t.account,p.margin,p.minimum,f.bet,f.threshold,w.player_key,w.markets,h.key,hp.player_key AS hidden_player
     FROM targets t LEFT JOIN p2_preferences p USING(account)
     LEFT JOIN p2_favorites f ON t.account=f.account AND f.bet=$1 AND f.alerts
     LEFT JOIN p2_watch w ON t.account=w.account AND w.player_key=$2 AND w.alerts
+    LEFT JOIN p2_hidden_players hp ON t.account=hp.account AND hp.player_key=$2
     LEFT JOIN p2_hidden h ON t.account=h.account AND h.key=$3`, [r.bet,r.playerKey,r.key]);
   return new Map(rows.map(x=>[x.account, { rules:x.margin==null ? defaults : x,
-    watch:!!x.player_key, markets:x.markets, favorite:x.bet ? x : null, hidden:!!x.key }]));
+    watch:!!x.player_key, markets:x.markets, favorite:x.bet ? x : null, hidden:!!x.key, playerHidden:!!x.hidden_player }]));
 }
 
 // The portal and collector use separate databases. A reused user name must
@@ -153,6 +196,7 @@ export async function clearPrivateState(account) {
   await pool.query(`WITH prefs AS (DELETE FROM p2_preferences WHERE account=$1),
     saved AS (DELETE FROM p2_favorites WHERE account=$1),
     watched AS (DELETE FROM p2_watch WHERE account=$1),
+    hidden_players AS (DELETE FROM p2_hidden_players WHERE account=$1),
     hidden AS (DELETE FROM p2_hidden WHERE account=$1),
     devices AS (DELETE FROM p2_push WHERE account=$1)
     UPDATE p2_media SET account='retired:' || gen_random_uuid()::text WHERE account=$1`, [account]);

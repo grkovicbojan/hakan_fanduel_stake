@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useConfirmation } from './Confirmation.jsx';
 import { api } from './adminApi.js';
 
+import { ValueRules, PersonalEvents, notificationPayload } from './ValueRules.jsx';
 import { DestinationRules } from './DestinationRules.jsx';
 
 function Membership({chat,account,basic}) {
@@ -64,10 +65,11 @@ export default function TelegramDialog({ account, close }) {
     e.preventDefault();
     run(async () => {
       const { token, chat, enabled, events, minimum, margin, label, projects, photo, video } = form;
+      const values=notificationPayload(form);
       if (form.group && enabled && !await ask({icon:'send',title:'Enable automatic group alerts?',action:'Save and enable',
         message:<>Send future alerts for the selected projects to <strong>{label}</strong> ({chat})?
-          {events.includes('value') && <><br/>Phase 2: value bets only, including Milestone estimates. Minimum {minimum}% · FanDuel margin {margin}%.</>}</>})) return;
-      reset(await api.saveTelegram(account, { token, chat, enabled, events, label, projects, photo, video, minimum:Number(minimum), margin:Number(margin) }));
+          {events.includes('value') && <><br/>Phase 2: value bets only, including Milestone estimates. {values.updates.useMinimum ? "Minimum "+minimum+"%" : "Any positive value"} · FanDuel margin {margin}%.</>}</>})) return;
+      reset(await api.saveTelegram(account, { token, chat, enabled, events, label, projects, photo, video, ...values }));
       setNote(['info', 'Saved. Use Send test to check delivery.']);
     });
   };
@@ -149,14 +151,9 @@ export default function TelegramDialog({ account, close }) {
         </div>}
         <label className="bot-enable"><input type="checkbox" checked={form.enabled}
           onChange={e => change({ enabled: e.target.checked })} /> Automatic alerts</label>
-        {form.group ? <DestinationRules form={form} change={change}/> : <div className="bot-options">
-          {Object.entries(form.options).map(([key, title]) => <label key={key}>
-            <input type="checkbox" checked={form.events.includes(key)} onChange={e => change({
-              events: e.target.checked ? [...form.events, key] : form.events.filter(k => k !== key)
-            })} /> {title}
-          </label>)}
-        </div>}
-        <p className="small muted">Only selected events are sent when alerts are on. {form.group && "Milestone estimates are only sent in value-only mode. "}Private restorations and files are never sent automatically.</p>
+        {form.group ? <DestinationRules form={form} change={change}/> : <PersonalEvents form={form} change={change}/>}
+        {form.events.includes('value') && <ValueRules form={form} change={change}/>}
+        <p className="small muted">Only selected events are sent when alerts are on. Milestone estimates are only sent in value-only mode. Private restorations and files are never sent automatically.</p>
         <div className="row">
           <button type="submit" className="primary" disabled={!form.dirty}>Save Telegram</button>
           <button type="button" disabled={!form.allowed || !form.eligible || !form.hasToken || form.dirty} onClick={test}>Send test</button>

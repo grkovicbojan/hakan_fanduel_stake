@@ -4,6 +4,7 @@ import { useConfirmation } from "../../common/Confirmation.jsx";
 import { phase, phaseUrl } from "./api.js";
 import { maxMediaBytes, maxMediaMiB, telegramBytes } from "../../../../shared/media.mjs";
 import { sendOriginal } from "./upload.js";
+import { ValueRules, PersonalEvents, notificationPayload } from "../../common/ValueRules.jsx";
 import { applicationKey, pushSetup } from "./push.js";
 import { date, odds, precise } from "./tools.js";
 
@@ -67,7 +68,7 @@ function TelegramAlerts() {
   const save=async()=>{
     setBusy(true);
     try {
-      setPrefs(await phase("/telegram",{enabled:prefs.enabled,events:prefs.events}));
+      setPrefs(await phase("/telegram",{enabled:prefs.enabled,events:prefs.events,...notificationPayload(prefs)}));
       setNote("Telegram alerts saved.");
     } catch(e) {setNote(e.message);} finally {setBusy(false);}
   };
@@ -75,10 +76,10 @@ function TelegramAlerts() {
     <h3>My Telegram alerts</h3>
     {prefs && (prefs.configured ? <>
       <label><input type="checkbox" disabled={busy} checked={prefs.enabled} onChange={e=>change({enabled:e.target.checked})}/> Automatic delivery</label>
-      <div className="bot-options">
-        {Object.entries(prefs.options).map(([k,v])=><label key={k}><input type="checkbox" disabled={busy}
-          checked={prefs.events.includes(k)} onChange={e=>change({events:e.target.checked ? [...prefs.events,k] : prefs.events.filter(x=>x!==k)})}/>{v}</label>)}
-      </div>
+      <fieldset disabled={busy} style={{minWidth:0,border:0,padding:0}}>
+        <PersonalEvents form={prefs} change={change}/>
+        {prefs.events.includes("value") && <ValueRules form={prefs} change={change}/>}
+      </fieldset>
       <button disabled={busy || (prefs.enabled && !prefs.events.length)} onClick={save}>Save Telegram alerts</button>
     </> : <p>{prefs.allowed===false ? 'Telegram is disabled for this account.' : 'Ask an administrator to configure your destination in Telegram.'}</p>)}
     {note && <p role="status">{note}</p>}
@@ -87,7 +88,6 @@ function TelegramAlerts() {
 
 export function Settings({ board, reload }) {
   const [selected, setSelected] = useState(["movement"]);
-  const [confirming, setConfirming] = useState(null);
   const [enabled, setEnabled] = useState(false);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -164,17 +164,7 @@ export function Settings({ board, reload }) {
     <div>
       <Pricing rules={board.rules} reload={reload}/>
       <TelegramAlerts/>
-      <h3>Settlement</h3>
-      <p>Adjusted FanDuel = posted price × (1 + your margin / 100). EV = (Tipico ÷ adjusted FanDuel − 1) × 100. EV is an estimate, not a guaranteed return.</p>
-      <p>Only matching lines and sides qualify. Confirm that both books use equivalent full-game NBA Player Points settlement, including overtime, participation and void rules.</p>
-      {board.admin ? <label className="p2-check"><input type="checkbox" disabled={confirming !== null} checked={confirming ?? board.confirmed}
-        onChange={async e => {
-          setConfirming(e.target.checked);
-          try { await phase("/settlement", { confirmed: e.target.checked }); await reload(); }
-          catch (error) { setNote(error.message); }
-          finally { setConfirming(null); }
-        }}/>Matching rules verified for both books (all users)</label> :
-        <strong>{board.confirmed ? "Settlement confirmed" : "Waiting for administrator verification"}</strong>}
+      <p>Value = (Tipico odds ÷ fair odds − 1) × 100. Estimates use the exact Tipico target until a matching FanDuel price is posted.</p>
       {board.admin && <p>Manual Telegram sharing: {board.destinations.map(key=>board.channelInfo?.[key]?.label ?? key).join(", ") || "Not configured"}. Manage individual bots and automatic alerts in <a href="/admin/telegram">Telegram</a>.</p>}
     </div>
   </div>;

@@ -60,13 +60,67 @@ export function Pricing({ rules, reload }) {
         <label key={k}>{label}<input type="number" inputMode="decimal" min="0" step="any" required
           value={form[k]} onChange={e=>{setForm({...form,[k]:e.target.value});setNote("");}}/></label>)}
     </div>
-    <small>No upper limit. Only positive values on identical posted lines qualify. Different main lines are not filtered by value.</small>
+    <small>No upper limit. The minimum applies to posted and estimated values. Different lines also shows the original MAIN gaps below the minimum.</small>
     <div className="p2-actions">
       <button disabled={busy} className="p2-primary">Apply &amp; save</button>
       <button disabled={busy} type="button" onClick={()=>save(defaults)}>Restore 2% / 7%</button>
     </div>
     {note && <p role="status">{note}</p>}
   </form>;
+}
+
+export function ForecastHistory({records,expanded=false}) {
+  return <details className="p2-estimates" open={expanded || undefined}>
+      <summary>Forecast history · {records.length} observations</summary>
+      <small>Each saved forecast uses its original margin. Difference = forecast minus the first later adjusted ALT.</small>
+      {records.map((e,i)=>{
+        const r=e.prediction;
+        const [line,over,under]=r.inputs?.main ?? [];
+        return <section key={i} className="p2-held">
+          <strong>{r.player} · {r.side.toUpperCase()} {r.fdLine} · {r.model?.derived ? "Derived" : "Estimated"} fair {odds(r.fair)} · Value {signed(r.value,2)}%</strong>
+          <small>{r.game}</small>
+          <small>{precise(e.predicted_at)} · Tipico {odds(r.tpOdds)} · Margin {r.margin ?? 7}%</small>
+          {line!=null && <small>FanDuel MAIN {line} · Over {odds(over)} / Under {odds(under)}</small>}
+          {r.inputs?.opposite ? <small>ALT Over {r.fdLine} @ {odds(r.inputs.opposite)} · Complementary probability</small> :
+            <small>Milestones: {r.inputs?.milestones?.map(([x,o])=>(x+0.5)+"+ @ "+odds(o)).join(" · ") || "Unavailable"}</small>}
+          <small>{e.actual_fair ? "Actual ALT "+odds(e.actual_odds)+" → adjusted "+odds(e.actual_fair)+" · Difference "+signed(r.fair-e.actual_fair,4)+" · "+precise(e.resolved_at) : "Awaiting matching ALT"}</small>
+        </section>;
+      })}
+    </details>;
+}
+
+function ForecastArchive() {
+  const [records,setRecords]=useState([]);
+  const [search,setSearch]=useState("");
+  const [before,setBefore]=useState([]);
+  const [error,setError]=useState("");
+  const [busy,setBusy]=useState(true);
+  useEffect(()=>{
+    const cancel=new AbortController();
+    setBusy(true);
+    const timer=setTimeout(async()=>{
+      try {
+        const params=new URLSearchParams({q:search});
+        if (before.length) params.set("before",before.at(-1));
+        const result=await phase("/estimates?"+params,undefined,cancel.signal);
+        if (!cancel.signal.aborted) {setRecords(result);setError("");}
+      } catch (e) {if (!cancel.signal.aborted) setError(e.message);}
+      finally {if (!cancel.signal.aborted) setBusy(false);}
+    },search ? 150 : 0);
+    return ()=>{clearTimeout(timer);cancel.abort();};
+  },[search,before]);
+  return <section className="p2-forecast-archive">
+    <h3>Historical prices</h3>
+    <div className="p2-actions">
+      <input type="search" aria-label="Search forecasts" placeholder="Player or game" value={search}
+        onChange={e=>{setSearch(e.target.value);setBefore([]);}}/>
+      <button disabled={busy || !before.length} onClick={()=>setBefore(before.slice(0,-1))}>Newer</button>
+      <button disabled={busy || records.length<50} onClick={()=>setBefore([...before,records.at(-1).id])}>Older</button>
+      <button disabled={busy} onClick={()=>setBefore([])}>Refresh</button>
+    </div>
+    {busy ? <p>Loading forecasts…</p> : error ? <p role="alert">{error}</p> :
+      records.length ? <ForecastHistory records={records} expanded/> : <p>No matching forecasts.</p>}
+  </section>;
 }
 
 export function Accuracy() {
@@ -84,8 +138,9 @@ export function Accuracy() {
         <small>{r.resolved} / {r.estimates} resolved · {r.markets} comparison keys</small>
         <small>Mean absolute difference {odds(r.mae)} · Mean signed difference {signed(r.bias,4)}</small>
       </div>))}
+    <ForecastArchive/>
     <h3>Historical replay · one forecast per settled quote</h3>
-    <p>Rebuild the earliest forecast for each later price using only previously observed MAIN and milestone prices.
+    <p>Rebuild the earliest forecast for each later price using only previously observed prices.
       Compare absolute errors on the same samples. Lower is better. This replay cannot prove future accuracy.</p>
     {replay && <>
       <small>{replay.rows.reduce((n,r)=>n+r.n,0)} reproducible / {replay.samples} distinct later quotes · Latest 1,000 · 7% reference margin</small>

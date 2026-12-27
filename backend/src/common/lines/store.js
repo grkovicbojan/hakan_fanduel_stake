@@ -6,7 +6,7 @@
 //   line_mainline_history every change of a player's main line, append-only (opening line = first row
 //                         with is_opening, when the line was seen to appear on a page that was already watched)
 import { EventEmitter } from "node:events";
-import { screenTipico } from "./quality.js";
+import { screenTipico, switchingPlayers } from "./quality.js";
 import { pool } from "../db/pool.js";
 import { logger } from "../lib/logger.js";
 
@@ -119,7 +119,7 @@ export function ingestPage(page) {
 
 const keyOf = (r) => `${r.player_key ?? r.playerKey}|${r.market}|${r.side}|${r.line}|${r.source}`;
 
-async function ingestNow({ book, gameId, teamsKey, gameName, pageUrl, startTime = null, at, sections, rows, live = false, confirmShrink = false }) {
+async function ingestNow({ book, gameId, teamsKey, gameName, pageUrl, startTime = null, at, sections, rows, live = false, quick = false, confirmShrink = false }) {
   await ensureLineSchema();
   if (live) {
     if (book==="fanduel") savedPages.emit("live", { book, gameId, at });
@@ -190,6 +190,15 @@ async function ingestNow({ book, gameId, teamsKey, gameName, pageUrl, startTime 
         )
       ).rows.map((r) => [keyOf(r), r])
     );
+    const pending = book==="fanduel" && hasMain
+      ? switchingPlayers(rows, existing, quick, prev?.pending_sides) : new Set();
+    if (pending.size) {
+      // Do not refresh the old price or fabricate a withdrawal in history.
+      // The previous row is excluded by the complete-page timestamp.
+      rows = rows.filter(r=>r.market!=="points" || !pending.has(r.playerKey));
+      await client.query("UPDATE line_games SET pending_sides=$3,pending_since=$4 WHERE book=$1 AND game_id=$2",
+        [book,gameId,[...pending],at]);
+    }
     const seen = new Map(rows.map((r) => [keyOf(r), r]));
     const present = new Set(sections);
 
@@ -208,7 +217,8 @@ async function ingestNow({ book, gameId, teamsKey, gameName, pageUrl, startTime 
     }
     const gone = [];
     for (const [k, old] of existing) {
-      if (old.gone_at || seen.has(k) || !present.has(old.section)) continue;
+      if (old.gone_at || seen.has(k) || !present.has(old.section) ||
+          (old.market==="points" && pending.has(old.player_key))) continue;
       gone.push(old);
       history.push({ playerKey: old.player_key, market: old.market, side: old.side, line: old.line, source: old.source, odds: null, event: "gone" });
     }
@@ -246,8 +256,8 @@ async function ingestNow({ book, gameId, teamsKey, gameName, pageUrl, startTime 
     }
     if (present.size) {
       await client.query(
-        "UPDATE line_odds SET last_seen_at = $3 WHERE book = $1 AND game_id = $2 AND gone_at IS NULL AND section = ANY($4::text[])",
-        [book, gameId, at, [...present]]
+        "UPDATE line_odds SET last_seen_at = $3 WHERE book = $1 AND game_id = $2 AND gone_at IS NULL AND section = ANY($4::text[]) AND NOT (market='points' AND player_key=ANY($5::text[]))",
+        [book, gameId, at, [...present], [...pending]]
       );
     }
     if (history.length) {
@@ -310,7 +320,7 @@ async function ingestNow({ book, gameId, teamsKey, gameName, pageUrl, startTime 
       .map(r=>({playerKey:r.playerKey,playerName:r.playerName ?? existing.get(keyOf(r))?.player_name,
         source:r.source,market:r.market,line:r.line,side:r.side,odds:r.odds,event:r.event,old:existing.get(keyOf(r))?.odds})) : [];
     savedPages.emit("saved", { book, gameId, teamsKey, gameName, pageUrl, at, live, newMain, priceChanges, marketChanges, changed: history.length > 0 });
-    return { inserted: inserts.length, changed: updates.length, gone: gone.length, mainlineChanges: newMain.length, ...(held.length && {held}) };
+    return { inserted: inserts.length, changed: updates.length, gone: gone.length, mainlineChanges: newMain.length, ...(pending.size && {pending:[...pending]}), ...(held.length && {held}) };
   } catch (error) {
     await client.query("ROLLBACK").catch(() => {});
     throw error;

@@ -21,7 +21,7 @@ import {
 const REFERENCE = "fanduel";
 
 /** Called by /api/scrape for every page the extension sends. Only FanDuel NBA game pages are read. */
-export function ingestFanduelScrape(url, html, checkedAt = null) {
+export function ingestFanduelScrape(url, html, checkedAt = null, quick = false) {
   const game = fanduelNbaGame(url);
   if (!game) return null;
   const live = /data-phase2-live="true"/.test(html);
@@ -37,7 +37,7 @@ export function ingestFanduelScrape(url, html, checkedAt = null) {
   const guard = checkedAt ? Promise.resolve(true) : checkGame(REFERENCE,game.gameId,html,at);
   return guard.then(async allowed => {
     if (!allowed) return { skipped:"Game closed" };
-    const result = await ingestPage({ book: REFERENCE, ...game, live, pageUrl: url, at, sections, rows });
+    const result = await ingestPage({ book: REFERENCE, ...game, live, quick, pageUrl: url, at, sections, rows });
     if (!result.skipped) await recordScan(REFERENCE,game.gameId,sections.includes("main") ? "prices" : "missing",at);
     return result;
   });

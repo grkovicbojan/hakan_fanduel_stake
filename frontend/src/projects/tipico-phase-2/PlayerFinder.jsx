@@ -78,7 +78,7 @@ export function PlayerFinder({ row, prices, admin, profile }) {
   const main = prices?.find(p => p.source === "main");
   const side = target.side === "both" ? "" : target.side === "over" ? "Over" : "Under";
   return <section className="fd-finder" aria-label="FanDuel player finder">
-    {row.model && <p className="fd-warning">Estimated ALT {row.fdLine} is not a posted FanDuel price. The link targets the reference MAIN.</p>}
+    {row.model && <p className="fd-warning">{row.model.derived?"Derived":"Estimated"} ALT {row.fdLine} is not a posted FanDuel price. The link targets the reference MAIN.</p>}
     <div className="fd-heading">
       <span className={"fd-type " + target.kind}>{target.kind.toUpperCase()}</span>
       <strong>FanDuel · {target.title}</strong>

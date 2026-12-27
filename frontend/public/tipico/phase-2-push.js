@@ -2,7 +2,7 @@ self.addEventListener("push", event => {
   const data = event.data.json();
   if (data.start && Date.parse(data.start) <= Date.now()) return;
   event.waitUntil(self.registration.showNotification(data.title, {
-    body: data.body, data: { player: data.player, type: data.type }
+    body: data.body, tag:data.tag, data: { player: data.player, type: data.type }
   }));
 });
 self.addEventListener("notificationclick", event => {

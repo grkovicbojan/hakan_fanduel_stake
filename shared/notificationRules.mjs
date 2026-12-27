@@ -21,7 +21,7 @@ export const projectEvents = {
   [PHASE1]: { p1New: 'New main line difference', p1Line: 'Main line changed', p1Odds: 'Odds changed' },
   [PHASE2]: Object.fromEntries(Object.entries(phase2Events).filter(([k]) => !['watch','favorite','restored'].includes(k)))
 };
-// Value-only delivery belongs to Telegram groups, never to device subscriptions.
+// Value rules belong to Telegram destinations, never to device subscriptions.
 export const telegramProjectEvents = {
   ...projectEvents,
   [PHASE2]: { value: 'Value bets only (MAIN, ALT and Milestone estimates)', ...projectEvents[PHASE2] }

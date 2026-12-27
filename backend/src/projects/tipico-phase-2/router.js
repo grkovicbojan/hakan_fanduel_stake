@@ -94,7 +94,9 @@ export function phase2Router(monitor, users, bots) {
     const candidates = results.rows.filter(r => !monitor.closed(r.data)).map(r => ({
       ...r.data, firstAt: r.first_at, changedAt: r.changed_at, availableAt: r.available_at, hidden: r.hidden
     }));
-    const rows = personalize(candidates,prefs.rules);
+    const hiddenPlayers = new Set(prefs.hiddenPlayers.map(p=>p.player_key));
+    const visible=candidates.filter(r=>!hiddenPlayers.has(r.playerKey));
+    const rows = personalize(visible,prefs.rules);
     const current = new Map();
     for (const r of rows) if (r.fdGame && r.kind==="main") {
       const k = r.fdGame+":"+r.playerKey;
@@ -104,7 +106,7 @@ export function phase2Router(monitor, users, bots) {
       if (!p.changedAt || p.changedAt<r.changedAt) p.changedAt=r.changedAt;
       if (r.tpUrl) p.tpUrl=r.tpUrl;
     }
-    const active = r=>!monitor.closed(r);
+    const active = r=>!hiddenPlayers.has(r.playerKey) && !monitor.closed(r);
     for (const m of markets.rows) {
       const p=current.get(m.game_id+":"+m.player_key);
       if (p) { p.markets=m.markets; p.changedAt=m.changed ?? p.changedAt; }
@@ -114,8 +116,10 @@ export function phase2Router(monitor, users, bots) {
       return latest ? [{...m, ...latest, lineAt:m.changedAt}] : [];
     });
     res.json({ rows, players, publications:(recent.publications ?? []).filter(active), moves: recent.moves.filter(active), activity:recent.activity.filter(active),
-      rules:prefs.rules, favorites:favoriteRows(prefs.favorites,rows), watch:prefs.watch, health,
-      premium:premium && {rules:premium,rows:personalize(candidates,premium).filter(r=>r.relevant && r.equal && !r.hidden)},
+      rules:prefs.rules, hiddenPlayers:prefs.hiddenPlayers,
+      favorites:favoriteRows(prefs.favorites.filter(f=>!hiddenPlayers.has(f.snapshot.playerKey)),rows),
+      watch:prefs.watch.filter(w=>!hiddenPlayers.has(w.player_key)), health,
+      premium:premium && {rules:premium,rows:personalize(visible,premium).filter(r=>r.relevant && r.equal && !r.model && !r.hidden)},
       now: new Date(), confirmed: monitor.confirmed, admin:req.admin,mobile:mobile(req),
       channelInfo:channels, pushAllowed, destinations: req.admin ? (channels ? Object.keys(channels) : destinations()) : [], categories, publicKey: monitor.keys.publicKey });
   }));
@@ -142,6 +146,15 @@ export function phase2Router(monitor, users, bots) {
         AND data->>'tpUrl' IS NOT NULL ORDER BY changed_at DESC LIMIT 1`,[game,player]), rosterPage(player)
     ]);
     res.json({...history, profile, estimates:estimates.rows, prices, tpUrl:tipico.rows[0]?.link});
+  }));
+  router.get("/estimates",route(async(req,res)=>{
+    const {q="",before}=req.query;
+    if (typeof q!=="string" || (before!=null && !/^[1-9]\d{0,15}$/.test(before))) return res.sendStatus(400);
+    const {rows}=await pool.query(`SELECT id,prediction,predicted_at,actual_odds,actual_fair,resolved_at FROM p2_estimates
+      WHERE ($1::bigint IS NULL OR id<$1) AND ($2::text='' OR
+      strpos(lower((prediction->>'player')||' '||(prediction->>'game')),lower($2))>0)
+      ORDER BY id DESC LIMIT 50`,[before,q.trim()]);
+    res.json(rows);
   }));
   router.get("/backtest",route(async(req,res)=>res.json(await evaluateHistory())));
   router.get("/accuracy",route(async(req,res)=>{

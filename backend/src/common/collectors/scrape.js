@@ -41,7 +41,7 @@ export function createApiRouter(onScrape) {
         if (!record) return res.json({result:"invalid"});
       }
       if (game) {
-        const result = await ingestFanduelScrape(url, data, at);
+        const result = await ingestFanduelScrape(url, data, at, req.body.quick === true);
         if (!result) await recordScan("fanduel",game.gameId,"incomplete",new Date());
         if (result?.skipped || req.body.quick === true) {
           return res.json({ result: "ok", skipped: result?.skipped });

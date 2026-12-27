@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { pool } from "../../common/db/pool.js";
 import { logger } from "../../common/lib/logger.js";
 import { activeLines, ensureLineSchema, savedPages } from "../../common/lines/store.js";
-import { bookUrl, fairOdds, project } from "./compare.js";
+import { bookUrl, project } from "./compare.js";
 import { favoriteTransitions } from "./personal.js";
 import { marketId, selectionLabel } from "../../../../shared/markets.mjs";
 import { pushKeys } from "./notify.js";
@@ -233,14 +233,19 @@ export class Monitor {
       const fresh = !prev?.active || (prior?.superseded && !row.superseded);
       const update = changed || fresh;
       const actualAlt = row.kind === "alt" && !row.model && (fresh || prior?.model);
-      if (changed) restore.push(row.key);
-      if (row.fdGame && row.tpGame && !row.model && !row.superseded &&
+      if (changed && !initial) restore.push(row.key);
+      if (row.fdGame && row.tpGame && !row.model && !row.estimateKey && !row.superseded &&
           (row.equal || row.relevant) && update && !initial) {
         const type = actualAlt ? "alt" : fresh ? "new" : line ? "line" : "odds";
         events.push({type,row,at,prior:prev?.active ? prior : null,also:line && odds ? ["odds"] : []});
       }
-      if (row.model && update) predictions.push(row);
-      if (update || switched || prior?.verified !== row.verified || prior?.bet !== row.bet ||
+      const inputsChanged = row.model && prior && differs(row,prior,r=>r.inputs);
+      if (row.model && update && !initial) {
+        events.push({type:"forecast",row,at,prior:prev?.active ? prior : null,
+          also:[...(line ? ["line"] : []),...(odds ? ["odds"] : [])]});
+      }
+      if (row.model && (update || inputsChanged)) predictions.push(row);
+      if (update || inputsChanged || switched || prior?.verified !== row.verified || prior?.bet !== row.bet ||
           prior?.model?.samples !== row.model?.samples || prior?.model?.low !== row.model?.low ||
           prior?.model?.high !== row.model?.high ||
           prior?.ev !== row.ev || +new Date(prior?.start) !== +new Date(row.start) ||
@@ -270,16 +275,17 @@ export class Monitor {
           available_at=excluded.available_at, active=true`, [JSON.stringify(writes), at]);
       if (restore.length) {
         const restored = await client.query("DELETE FROM p2_hidden WHERE key=ANY($1::text[]) RETURNING *", [restore]);
-        for (const { key, account } of restored.rows) events.push({ type: "restored", account, row: current.get(key), at });
+        if (!initial) for (const { key, account } of restored.rows) events.push({ type: "restored", account, row: current.get(key), at });
       }
       if (predictions.length) await client.query(`INSERT INTO p2_estimates(key,prediction,predicted_at)
         SELECT v->>'key',v,$2 FROM jsonb_array_elements($1) AS v`, [JSON.stringify(predictions), at]);
       // Score a forecast even if Tipico has withdrawn its price in the meantime.
       const quotes = active.filter(r => r.book === "fanduel" && r.source === "alt" && r.market === "points")
-        .map(r => ({ ...r, fair: fairOdds(r.odds) }));
-      if (quotes.length) await client.query(`UPDATE p2_estimates p SET actual_odds=q.odds,actual_fair=q.fair,resolved_at=$2
-        FROM jsonb_to_recordset($1) AS q(game_id text,player_key text,side text,line float8,odds float8,fair float8)
-        WHERE p.resolved_at IS NULL AND p.prediction->>'fdGame'=q.game_id AND p.prediction->>'playerKey'=q.player_key
+        .map(({game_id,player_key,side,line,odds})=>({game_id,player_key,side,line,odds}));
+      if (quotes.length) await client.query(`UPDATE p2_estimates p SET actual_odds=q.odds,
+          actual_fair=q.odds*(1+coalesce((p.prediction->>'margin')::float8,7)/100),resolved_at=$2
+        FROM jsonb_to_recordset($1) AS q(game_id text,player_key text,side text,line float8,odds float8)
+        WHERE p.resolved_at IS NULL AND p.predicted_at<$2 AND p.prediction->>'fdGame'=q.game_id AND p.prediction->>'playerKey'=q.player_key
           AND p.prediction->>'side'=q.side AND (p.prediction->>'fdLine')::float8=q.line`, [JSON.stringify(quotes), at]);
       await client.query("COMMIT");
     } catch (error) {

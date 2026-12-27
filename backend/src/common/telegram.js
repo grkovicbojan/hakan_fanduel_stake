@@ -19,17 +19,25 @@ export async function telegram(channel, text, file, send = fetch) {
   return sendTelegram(cfg, text, file, send);
 }
 
-export async function sendTelegram(cfg, text, file, send = fetch) {
+export async function sendTelegram(cfg, text, file, send = fetch, presentation) {
   const data = new FormData();
   data.set("chat_id", cfg.chat);
-  if (file) {
+  if (presentation) {
+    data.set('parse_mode','HTML');
+    if (presentation.keyboard) data.set('reply_markup',JSON.stringify(presentation.keyboard));
+  }
+  if (presentation?.photo) {
+    data.set('photo',new Blob([presentation.photo],{type:'image/jpeg'}),'value.jpg');
+    data.set('caption',presentation.caption);
+  } else if (file) {
     data.set("caption", text.slice(0, 1000));
     data.set("document", new Blob([file.original], { type: file.mime }), file.id + "." + file.ext);
   } else {
     data.set("text", text.slice(0, 4000));
+    data.set("link_preview_options", JSON.stringify({is_disabled:true}));
     data.set("disable_web_page_preview", "true");
   }
-  const method = file ? "sendDocument" : "sendMessage";
+  const method = presentation?.photo ? "sendPhoto" : file ? "sendDocument" : "sendMessage";
   // A transport exception can contain the URL, which includes the bot token.
   let status;
   try {
@@ -39,6 +47,11 @@ export async function sendTelegram(cfg, text, file, send = fetch) {
     status = response.status;
     if (response.ok && (await response.json()).ok) return;
   } catch { /* Never expose an upstream error or response body. */ }
+  // Only a definite rejection is safe to retry as text. A timeout may
+  // already have delivered the photo.
+  if (presentation?.photo && [400,413].includes(status) && !presentation.expired()) {
+    return sendTelegram(cfg,text,null,send,{keyboard:presentation.keyboard});
+  }
   const reason = {
     400: "Check the chat ID and start the bot in Telegram first.",
     401: "Check the bot token.", 404: "Check the bot token.",

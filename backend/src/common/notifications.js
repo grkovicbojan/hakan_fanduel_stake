@@ -64,10 +64,10 @@ export class NotificationHistory {
       const retry = failure && revision && meta.text && until > Date.now();
       try {
         await this.db.query(`INSERT INTO notification_history
-          (project,channel,destination,category,subject,status,reason,revision,retry_text,retry_until,retry_of,value_snapshot)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+          (project,channel,destination,category,subject,status,reason,revision,retry_text,retry_until,retry_of,value_snapshot,value_key,value_amount)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
           [project,channel,destination,category,subject?.slice(0,160),status,reason,revision,
-            retry ? meta.text.slice(0,4000) : null, retry ? new Date(until) : null, retryOf, category==='value' ? meta.snapshot : null]);
+            retry ? meta.text.slice(0,4000) : null, retry ? new Date(until) : null, retryOf, category==='value' ? meta.snapshot : null,meta.valueKey,meta.valueAmount]);
       } catch { console.error('Could not record notification outcome.'); }
     }
   }

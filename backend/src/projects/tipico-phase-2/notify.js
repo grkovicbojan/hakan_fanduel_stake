@@ -4,9 +4,9 @@ import webpush from "web-push";
 import { pool } from "../../common/db/pool.js";
 import { logger } from "../../common/lib/logger.js";
 
-import { phase2Events as categories } from '../../../../shared/notificationRules.mjs';
+import { phase2Events } from '../../../../shared/notificationRules.mjs';
 import { destinations, telegramConfig, sendTelegram } from '../../common/telegram.js';
-export { categories };
+export const categories = {...phase2Events, forecast:'New qualifying estimate'};
 export { destinations, telegramConfig, sendTelegram, telegram } from '../../common/telegram.js';
 
 export function validSubscription(sub) {
@@ -29,15 +29,16 @@ export function message({ type, row: r, at }) {
   const body = [
     r.game + (r.details ? " · Player markets" : " · Player Points"),
     r.status,
+    r.model && (r.model.derived ? "Derived from ALT Over" : "Estimated from milestones"),
     r.details?.slice(0,6).map(quote=>quote.name+": "+fixed(quote.old)+" → "+(quote.odds==null ? "withdrawn" : fixed(quote.odds))).join("\n"),
     r.details?.length>6 && (r.details.length-6)+" more changes in History",
     r.over!=null || r.under!=null ? r.previous != null ? `FanDuel ${r.previous} → ${r.fdLine} (${r.fdLine > r.previous ? "+" : ""}${r.fdLine - r.previous}) · Over ${fixed(r.over)} / Under ${fixed(r.under)}`
       : `FanDuel ${r.fdLine} · Over ${fixed(r.over)} / Under ${fixed(r.under)}`
-      : [r.side, r.fdLine != null && `FanDuel ${r.kind === "alt" ? "ALT " : ""}${r.fdLine} @ ${fixed(r.fdOdds)}`,
+      : [r.side, r.fdLine != null && !r.model && `FanDuel ${r.kind === "alt" ? "ALT " : ""}${r.fdLine} @ ${fixed(r.fdOdds)}`,
         r.tpLine != null && `Tipico ${r.tpLine} @ ${fixed(r.tpOdds)}`].filter(Boolean).join(" · "),
     r.oldOver!=null && `Previous: Over ${fixed(r.oldOver)} / Under ${fixed(r.oldUnder)}`,
-    r.value!=null && r.ev==null && `Indicative value ${r.value.toFixed(2)}% · Settlement not verified`,
-    r.fair && `${r.model ? "Model estimate" : "Adjusted"} ${fixed(r.fair)}${r.ev == null ? "" : " · EV " + r.ev.toFixed(2) + "%"}`,
+    r.value!=null && r.ev==null && `Value ${r.value.toFixed(2)}%`,
+    r.fair && `${r.model ? "Fair" : "Adjusted"} ${fixed(r.fair)}${r.ev == null ? "" : " · EV " + r.ev.toFixed(2) + "%"}`,
     new Date(at).toISOString()
   ].filter(Boolean).join("\n");
   return { title, body, text: [title, body, r.fdUrl, r.tpUrl].filter(Boolean).join("\n") };
@@ -48,6 +49,7 @@ export async function dispatch(event, keys, sendPush = webpush.sendNotification.
   const expired = () => (row.start && +new Date(row.start) <= Date.now()) || row.expires <= Date.now();
   if (expired()) return;
   const profiles = await recipientProfiles(event);
+  if (expired()) return;
   const deliveries = [];
   // Account-specific actions never go to a group.
   if (!account && !row.model && type !== "restored") {
@@ -86,7 +88,8 @@ export async function dispatch(event, keys, sendPush = webpush.sendNotification.
     const chosen = deliveryFor(event,sub.categories,profiles.get(sub.account));
     if (!chosen) continue;
     const {title,body}=message(chosen);
-    const payload = JSON.stringify({ title, body, start: row.start, player: row.player, type:chosen.type });
+    const payload = JSON.stringify({ title, body, start: row.start, player: row.player, type:chosen.type,
+      tag: JSON.stringify([chosen.type,row.fdGame,row.playerKey,row.side,row.tpLine,row.fdLine,event.at]) });
     const deliver = () => sendPush(sub.subscription, payload, {
       vapidDetails: { ...keys, subject: process.env.P2_PUSH_SUBJECT || "https://sport.weienwong.online" },
       TTL: ttl, urgency: "high", timeout: 10000

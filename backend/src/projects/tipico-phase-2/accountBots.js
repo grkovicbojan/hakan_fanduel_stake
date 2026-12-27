@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createHash, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { PHASE2 } from '../../../../shared/projects.mjs';
@@ -6,6 +6,9 @@ import { all, one } from '../../common/db/portal.js';
 import { UserError } from '../../common/http.js';
 import { deliveryFor, rulesFrom } from './personal.js';
 import { valueAlertFor, valueMessage } from './valueAlerts.js';
+import { updateRules } from '../../../../shared/valueNotifications.mjs';
+import { renderValueCard } from './valueCard.js';
+import { pool } from '../../common/db/pool.js';
 import { defaults } from '../../../../shared/marketRules.mjs';
 import { categories, message } from './notify.js';
 import { sendTelegram, telegram, destinations } from '../../common/telegram.js';
@@ -13,7 +16,17 @@ import { groupRoute, NotificationHistory, WhatsAppDrafts } from '../../common/no
 import { groupEvents, projectEvents, telegramProjectEvents, isGroup } from '../../../../shared/notificationRules.mjs';
 
 // Restoration is private to the browser account. A Telegram chat can be a group.
-const options = Object.fromEntries(Object.entries(categories).filter(([key]) => key !== 'restored'));
+const options = { value:groupEvents.value, ...Object.fromEntries(Object.entries(categories).filter(([key]) => !['restored','forecast'].includes(key))) };
+function checkedUpdates(input) {
+  const rules=updateRules(input);
+  if (!rules) throw new UserError('Check the Value limits, increase thresholds, time zone and notification format.');
+  return rules;
+}
+function checkValueSelection(events) {
+  if (events.includes('value') && events.some(k=>k!=='value' && Object.hasOwn(categories,k))) {
+    throw new UserError('Value bets only cannot be combined with other Phase 2 events.');
+  }
+}
 
 const premiumOptions = Object.fromEntries(Object.entries(options).filter(([key]) =>
   ['new','identical','line','odds','alt'].includes(key)));
@@ -30,6 +43,8 @@ export class AccountBots {
     this.premiumOwner = '~premium:' + admin;
     this.keyFile = keyFile;
     this.send = send;
+    this.valueQueue = new Map();
+    this.acceptedValues = new Map();
     this.history = new NotificationHistory(db);
     this.whatsapp = new WhatsAppDrafts(db, admin);
   }
@@ -78,13 +93,13 @@ export class AccountBots {
 
   async settings(name) {
     const target = await this.target(name);
-    const row = await one(this.db, 'SELECT chat_id, enabled, events, minimum, margin, routing FROM account_telegram WHERE ' +
+    const row = await one(this.db, 'SELECT chat_id, enabled, events, minimum, margin, routing, value_rules FROM account_telegram WHERE ' +
       target.column + '=$1', [target.name]);
     const premium = name===premiumSlot;
     const group = isGroup(name);
     const route = row?.routing;
     const label = route?.label ?? (name === '~internal' ? 'Internal' : 'New group');
-    return { group, label, projects: route?.projects ?? [PHASE2], photo: route?.photo ?? false, video: route?.video ?? false,
+    return { group, label, updates:updateRules(row?.value_rules ?? {}), projects: route?.projects ?? [PHASE2], photo: route?.photo ?? false, video: route?.video ?? false,
       bot: route?.bot, groupType: route?.groupType, allowed: target.allowed !== false,
       name: group ? label : premium ? 'Premium' : target.name, premium, minimum:row?.minimum ?? defaults.minimum, margin:row?.margin ?? defaults.margin, eligible: target.eligible, hasToken: !!row, chat: row?.chat_id ?? '',
       enabled: row?.enabled ?? false, events: row?.events ?? (premium ? ['identical'] : ['movement']), options:group ? groupEvents : premium ? premiumOptions : options };
@@ -173,7 +188,8 @@ export class AccountBots {
     const { enabled, events } = body ?? {};
     const group = isGroup(name);
     const permitted = group ? groupEvents : name===premiumSlot ? premiumOptions : options;
-    const { minimum, margin } = group || name===premiumSlot ? rulesFrom(body) : defaults;
+    const { minimum, margin } = group || name===premiumSlot || body?.minimum!=null ? rulesFrom(body) : defaults;
+    const updates=body?.updates===undefined ? null : checkedUpdates(body.updates);
     const token = typeof body?.token === 'string' ? body.token.trim() : '';
     const chat = typeof body?.chat === 'string' ? body.chat.trim() : '';
     if (!/^(?:-?[1-9]\d{0,18}|@[A-Za-z][A-Za-z0-9_]{4,31})$/.test(chat))
@@ -181,13 +197,11 @@ export class AccountBots {
     if (typeof enabled !== 'boolean' || !Array.isArray(events) || events.length > Object.keys(permitted).length ||
         !events.every(k => typeof k === 'string' && Object.hasOwn(permitted, k)) || (enabled && !events.length))
       throw new UserError('Choose at least one supported event for automatic alerts.');
+    checkValueSelection(events);
     let routing = null;
     let destination = chat;
     if (group) {
       const route = groupRoute(body, telegramProjectEvents);
-      if (events.includes('value') && events.some(key => Object.hasOwn(projectEvents[PHASE2],key))) {
-        throw new UserError('Value bets only cannot be combined with other Phase 2 events.');
-      }
       if (!route.projects.includes(PHASE2)) route.photo = route.video = false;
       const saved = await one(this.db,'SELECT * FROM account_telegram WHERE admin_name=$1',[target.name]);
       if (enabled && route.projects.some(id => !events.some(key => Object.hasOwn(telegramProjectEvents[id],key)))) {
@@ -202,15 +216,15 @@ export class AccountBots {
       } else routing = saved.routing;
       routing = { ...routing, ...route, slot:name, owner:this.admin };
     }
-    const args = [target.name, destination, enabled, [...new Set(events)],minimum,margin,routing];
+    const args = [target.name, destination, enabled, [...new Set(events)],minimum,margin,routing,updates];
     if (token) {
       validateToken(token);
       const owner = target.column==='admin_name' ? 'admin:' + target.name : 'user:' + name;
-      await this.db.query(`INSERT INTO account_telegram (${target.column},chat_id,enabled,events,minimum,margin,routing,sealed_token)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (${target.column}) DO UPDATE SET
-        chat_id=$2,enabled=$3,events=$4,minimum=$5,margin=$6,routing=$7,sealed_token=$8,revision=gen_random_uuid()`, [...args, this.seal(owner, token)]);
+      await this.db.query(`INSERT INTO account_telegram (${target.column},chat_id,enabled,events,minimum,margin,routing,value_rules,sealed_token)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (${target.column}) DO UPDATE SET
+        chat_id=$2,enabled=$3,events=$4,minimum=$5,margin=$6,routing=$7,value_rules=COALESCE($8,account_telegram.value_rules),sealed_token=$9,revision=gen_random_uuid()`, [...args, this.seal(owner, token)]);
     } else {
-      const result = await this.db.query(`UPDATE account_telegram SET chat_id=$2,enabled=$3,events=$4,minimum=$5,margin=$6,routing=$7,revision=gen_random_uuid()
+      const result = await this.db.query(`UPDATE account_telegram SET chat_id=$2,enabled=$3,events=$4,minimum=$5,margin=$6,routing=$7,value_rules=COALESCE($8,value_rules),revision=gen_random_uuid()
         WHERE ${target.column}=$1`, args);
       if (!result.rowCount) throw new UserError('Enter a bot token first.');
     }
@@ -223,14 +237,14 @@ export class AccountBots {
     return this.settings(name);
   }
 
-  async sendRow(row, text, { file, category='test', subject, project, expires, retryOf, config, snapshot } = {}) {
+  async sendRow(row, text, { file, category='test', subject, project, expires, retryOf, config, snapshot, valueKey, valueAmount, presentation } = {}) {
     const destination = row.routing?.label ?? row.user_name ?? (row.admin_name===this.premiumOwner ? 'Premium' : 'My Telegram');
     // A short-lived price may have been corrected even before a retry.
     const retryable = !file && !['share','favorite','watch','value'].includes(category);
-    const meta = { destination, category, subject, project, revision:row.revision, retryOf, snapshot,
+    const meta = { destination, category, subject, project, revision:row.revision, retryOf, snapshot, valueKey, valueAmount,
       text:retryable ? text : null, expires };
     try {
-      await this.history.track(meta, () => sendTelegram(config ?? this.open(row),text,file,this.send));
+      await this.history.track(meta, () => sendTelegram(config ?? this.open(row),text,file,this.send,presentation));
     } catch (error) {
       throw new UserError(error.message.startsWith('Telegram delivery failed.') ? error.message
         : 'Could not deliver the message. Check the saved token and server key.');
@@ -276,12 +290,16 @@ export class AccountBots {
         (enabled && !events.length) || !events.every(k=>typeof k==="string" && Object.hasOwn(options,k))) {
         throw new UserError("Choose at least one supported alert.");
       }
-      const saved = await this.db.query(`UPDATE account_telegram SET enabled=$2,events=$3,revision=gen_random_uuid() WHERE ${target.column}=$1`,
-        [target.name,enabled,[...new Set(events)]]);
+      checkValueSelection(events);
+      const updates=changes.updates===undefined ? null : checkedUpdates(changes.updates);
+      const prices=changes.minimum==null && changes.margin==null ? null : rulesFrom(changes);
+      const saved = await this.db.query(`UPDATE account_telegram SET enabled=$2,events=$3,revision=gen_random_uuid(),
+        minimum=coalesce($4,minimum),margin=coalesce($5,margin),value_rules=coalesce($6,value_rules) WHERE ${target.column}=$1`,
+        [target.name,enabled,[...new Set(events)],prices?.minimum,prices?.margin,updates]);
       if (!saved.rowCount) throw new UserError("Ask an administrator to set up your Telegram destination.");
     }
-    const { hasToken, enabled, events } = await this.settings(name);
-    return { configured:hasToken, enabled, events, options };
+    const { hasToken, enabled, events, minimum, margin, updates } = await this.settings(name);
+    return { configured:hasToken, enabled, events, options, minimum, margin, updates };
   }
 
   // Telegram group membership and portal grants are separate. A group
@@ -391,28 +409,84 @@ export class AccountBots {
     return this.sendLegacy(channel,text,file,category,subject);
   }
 
-  // A dedicated stream avoids exposing forecasts to push, personal, legacy
-  // or Premium subscriptions. Do not wait for a posted ALT or an odds event.
+  // A destination and Tipico selection have a single delivery lane, even
+  // when several rules point to the same chat or prices change in flight.
   async broadcastValues(changes, expired) {
-    const groups = await all(this.db, `SELECT * FROM account_telegram WHERE enabled AND 'value'=ANY(events)
-      AND routing->>'owner'=$1 AND routing->'projects' ? $2`, [this.admin,PHASE2]);
-    const seen = new Set();
-    const attempts = await Promise.allSettled(groups.map(async group => {
-      const config = this.open(group);
-      const deliveries = [];
+    const targets = await all(this.db, `SELECT t.* FROM account_telegram t LEFT JOIN users u ON u.name=t.user_name
+      WHERE t.enabled AND 'value'=ANY(t.events) AND (t.admin_name=$1
+        OR (t.routing->>'owner'=$1 AND t.routing->'projects' ? $2)
+        OR (u.allow_telegram AND u.password_hash IS NOT NULL AND $2=ANY(u.pages)))`,[this.admin,PHASE2]);
+    if (!targets.length) return;
+    const privateTargets=targets.filter(t=>!t.routing).map(t=>t.user_name ?? t.admin_name);
+    const muted=new Set();
+    if (privateTargets.length) {
+      const result=await pool.query(`SELECT account,player_key FROM p2_hidden_players
+        WHERE account=ANY($1::text[]) AND player_key=ANY($2::text[])`,
+        [privateTargets,changes.map(c=>c.row.playerKey)]);
+      for (const h of result.rows) muted.add(h.account+':'+h.player_key);
+    }
+    const tasks=[];
+    for (const target of targets) {
+      const config=this.open(target);
+      target.updates=checkedUpdates(target.value_rules ?? {});
       for (const change of changes) {
-        const alert = valueAlertFor(change,group);
-        if (!alert || expired(alert.row)) continue;
-        const key = JSON.stringify([config.token,config.chat,alert.row.bet]);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const {text,subject,snapshot} = valueMessage(alert);
-        deliveries.push(this.sendRow(group,text,{config,project:PHASE2,category:'value',subject,snapshot}));
+        const {row}=change;
+        if (change.account || !row.bet || expired(row) ||
+            muted.has((target.user_name ?? target.admin_name)+':'+row.playerKey)) continue;
+        const key=createHash('sha256').update(JSON.stringify([config.token.split(':')[0],config.chat,row.bet])).digest('hex');
+        const pending=this.valueQueue.get(key) ?? Promise.resolve();
+        const task=pending.catch(()=>{}).then(()=>this.sendValue(target,config,change,expired,key));
+        this.valueQueue.set(key,task);
+        tasks.push(task.finally(()=>{if(this.valueQueue.get(key)===task) this.valueQueue.delete(key);}));
       }
-      await Promise.all(deliveries);
-    }));
-    const failed = attempts.find(r=>r.status==='rejected');
+    }
+    const failed=(await Promise.allSettled(tasks)).find(r=>r.status==='rejected');
     if (failed) throw failed.reason;
+  }
+
+  rememberValue(key,value) {
+    this.acceptedValues.set(key,value);
+    if (this.acceptedValues.size>5000) this.acceptedValues.delete(this.acceptedValues.keys().next().value);
+    return value;
+  }
+
+  async lastValue(key,target,row) {
+    if (this.acceptedValues.has(key)) return this.acceptedValues.get(key);
+    const saved=await one(this.db,`SELECT value_amount FROM notification_history
+      WHERE value_key=$1 AND status='Accepted' ORDER BY id DESC LIMIT 1`,[key]);
+    if (saved) return this.rememberValue(key,saved.value_amount);
+    // Before structured history, only the private snapshot recorded the
+    // accepted percentage. Require the same subscription, player, exact
+    // fixture, side and line; never borrow an older rematch's baseline.
+    if (!row.start) return this.rememberValue(key,null);
+    const side=row.side==='over'?'Over':'Under';
+    const legacy=await one(this.db,`SELECT split_part(value_snapshot,' ',2) AS pct
+      FROM notification_history WHERE status='Accepted' AND category='value' AND value_key IS NULL
+        AND revision=$1 AND at BETWEEN $2::timestamptz-interval '48 hours' AND $2
+        AND split_part(value_snapshot,chr(10),2)=$3
+        AND split_part(split_part(value_snapshot,chr(10),1),' · ',2)=$4
+        AND split_part(split_part(value_snapshot,chr(10),1),' · ',3)=$5
+      ORDER BY id DESC LIMIT 1`,[target.revision,row.start,row.game+' · Player Points',row.player,side+' '+row.tpLine]);
+    const prior=Number.parseFloat(legacy?.pct);
+    return this.rememberValue(key,Number.isFinite(prior) ? prior : null);
+  }
+
+  async sendValue(target,config,change,expired,key) {
+    if (expired(change.row)) return;
+    const last=await this.lastValue(key,target,change.row);
+    const alert=valueAlertFor(change,target,last);
+    if (!alert || expired(alert.row)) return;
+    const {text,subject,snapshot,card,keyboard,caption}=valueMessage(alert);
+    const presentation={keyboard,caption,expired:()=>expired(alert.row)};
+    if (alert.rules.format==='photo') {
+      try { presentation.photo=await renderValueCard(card); }
+      catch { /* Rendering is optional; HTML is always available. */ }
+    }
+    if (!await one(this.db,'SELECT 1 FROM account_telegram WHERE revision=$1 AND enabled',[target.revision]) ||
+        expired(alert.row)) return;
+    await this.sendRow(target,text,{config,project:PHASE2,category:'value',subject,snapshot,
+      valueKey:key,valueAmount:alert.row.value,presentation});
+    this.rememberValue(key,alert.row.value);
   }
 
   async broadcast(event, profiles, seen, expired) {

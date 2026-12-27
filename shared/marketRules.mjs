@@ -13,6 +13,15 @@ export const betId = r => JSON.stringify([r.fdGame, r.tpGame, r.playerKey, "poin
 // curve using its normalized probability. Milestones remain original prices.
 export function estimateCurve(input, target, side, margin = defaults.margin) {
   if (!Number.isInteger(target + 0.5)) return null;
+  // An exact posted Over can imply Under only on half lines. The Over
+  // has already been margin-adjusted before taking its complement.
+  if (input.opposite != null) {
+    if (side !== "under" || !(input.opposite > 1) || !Number.isFinite(input.opposite)) return null;
+    const over = fairOdds(input.opposite,false,margin);
+    const fair = 1 / (1 - 1 / over);
+    if (!Number.isFinite(fair) || !(fair > 1)) return null;
+    return { fair, samples:0, method:"alt-over-complement-v1", derived:true, low:fair, high:fair };
+  }
   const curve = input.milestones.map(([x, odds]) => ({ x, p: 1 / fairOdds(odds, false, margin) }))
     .sort((a, b) => a.x - b.x);
   if (curve.length < 3 || curve.some((r, i) => !Number.isFinite(r.x) || !(r.p > 0 && r.p < 1) ||
@@ -50,7 +59,8 @@ export function priceRow(row, rules = defaults) {
   const equal = !!paired && row.fdLine === row.tpLine;
   const value = equal && row.compatible !== false ? valuePercent(row.tpOdds, fair) : null;
   const different = !!paired && !equal && !row.superseded && row.side === direction(row.fdLine,row.tpLine);
-  const qualifies = equal && !row.model && row.fdOdds != null && row.tpOdds > row.fdOdds && meets(value, minimum);
-  return { ...row, model, fair, value, equal, margin, relevant: different || qualifies,
+  const qualifies = equal && !row.superseded && !row.model && row.fdOdds != null && row.tpOdds > row.fdOdds && meets(value, minimum);
+  const mainDiff = row.reference != null && row.tpLine != null ? row.tpLine - row.reference : row.lineDiff;
+  return { ...row, model, fair, value, equal, margin, mainDiff, relevant: different || qualifies,
     ev: row.verified ? value : null, bet: paired ? betId(row) : null };
 }
