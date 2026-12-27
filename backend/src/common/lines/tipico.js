@@ -33,7 +33,8 @@ export function tipicoGameId(url) {
 /**
  * @returns {Array<{ gameId, home, away, teamsKey, gameName, startTime, url }>} one entry per game
  */
-export function parseTipicoGameList(html, pageUrl = "https://sports.tipico.de/de/alle/basketball/usa/nba") {
+export function parseTipicoGameList(html, pageUrl = "https://sports.tipico.de/de/alle/basketball/usa/nba", stats = {}) {
+  stats.unparsed = 0;
   // Game pages are opened the way Tipico's own links do (…/nba/event/<id>?t=match&eventPanelMode=2). The short
   // address in the JSON-LD (/de/event/<id>) stopped working on 2026-12-09: it showed a football page instead.
   const page = new URL(pageUrl);
@@ -44,16 +45,22 @@ export function parseTipicoGameList(html, pageUrl = "https://sports.tipico.de/de
     try {
       data = JSON.parse(m[1]);
     } catch {
+      if (m[1].includes("SportsEvent")) stats.unparsed++;
       continue;
     }
     const items = Array.isArray(data) ? data : (data?.["@graph"] ?? [data]);
+    if (!Array.isArray(items)) { stats.unparsed++; continue; }
     for (const e of items) {
-      if (e?.["@type"] !== "SportsEvent") continue;
+      if (e?.["@type"] !== "SportsEvent") {
+        if (JSON.stringify(e)?.includes("SportsEvent")) stats.unparsed++;
+        continue;
+      }
       if (e.about && !/basketball/i.test(e.about)) continue; // the NBA page sometimes lists a football game too
       const gameId = tipicoGameId(e.url);
       const home = String(e.homeTeam ?? "").trim();
       const away = String(e.awayTeam ?? "").trim();
-      if (!gameId || !home || !away || games.has(gameId)) continue;
+      if (!gameId || !home || !away) { stats.unparsed++; continue; }
+      if (games.has(gameId)) continue;
       const start = new Date(e.startDate);
       games.set(gameId, {
         gameId,

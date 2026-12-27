@@ -2,7 +2,7 @@ import "./extension.css";
 import { useCallback, useEffect, useState } from "react";
 import DataTable from "./DataTable.jsx";
 import { api } from "./adminApi.js";
-import { tipicoHealth } from "./tipicoHealth.js";
+import { listHealth, tipicoHealth } from "./tipicoHealth.js";
 
 // Files written by scripts/pack-extension.mjs at build time. Admin only (the server enforces it).
 const BASE = "/fanduel/extension-pack/";
@@ -144,7 +144,7 @@ function RemoteControl() {
           const copies = data.clients.filter((c) => c.kind === kind);
           if (!copies.length) return [<NotInstalledCard key={kind} title={title} />];
           return copies.map((c) => (
-            <ClientCard key={c.clientId} client={c} urls={data.sportsbookUrls} nowMs={nowMs} reload={load} />
+            <ClientCard key={c.clientId} client={c} list={kind==="tipico" ? data.tipicoList : null} urls={data.sportsbookUrls} nowMs={nowMs} reload={load} />
           ));
         })}
     </>
@@ -174,14 +174,15 @@ function NotInstalledCard({ title }) {
   );
 }
 
-function ClientCard({ client: c, urls, nowMs, reload }) {
+function ClientCard({ client: c, list, urls, nowMs, reload }) {
   const [mainUrl, setMainUrl] = useState(urls.includes(c.url) ? c.url : (urls[0] ?? ""));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [showLog, setShowLog] = useState(false);
   const pending = c.command && !c.commandDone;
   const sportsbook = c.kind === "sportsbook";
-  const [tone, health] = sportsbook ? [] : tipicoHealth(c, nowMs);
+  const status = listHealth(list,nowMs);
+  const [tone, health] = sportsbook ? [] : tipicoHealth(c, nowMs, list);
   const run = (fn) => async () => {
     setBusy(true);
     setError("");
@@ -221,6 +222,7 @@ function ClientCard({ client: c, urls, nowMs, reload }) {
       {health === "Incomplete snapshots held" && <p className="banner warn">
         Incomplete scans were not used to replace previous prices. Open the log for details.
       </p>}
+      {status && <p className="muted">Latest server list · {ago(list.checkedAt,nowMs)} · {status.detail}</p>}
       {c.summary && <p className="muted">{c.summary}</p>}
       <div className="row">
         {sportsbook && (

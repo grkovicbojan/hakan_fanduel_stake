@@ -10,6 +10,7 @@ import express from "express";
 import { env } from "../config/env.js";
 import { query } from "../db/pool.js";
 import { listWebsites, ScrapeTypes } from "../db/websiteRepo.js";
+import { lastTipicoList } from "../lines/tipicoList.js";
 import { englishLogLine } from "../../../../extensions/tipico/diagnostics.mjs";
 
 const KINDS = ["sportsbook", "tipico"];
@@ -116,7 +117,7 @@ export function createExtensionRouter({ heartbeatOnly = false } = {}) {
     try {
       const { rows } = await query("SELECT * FROM ext_clients ORDER BY kind, last_seen_at DESC");
       const now = Date.now();
-      res.json({ clients: rows.map((r) => toClient(r, now)), sportsbookUrls: await sportsbookUrls(), now: new Date(now).toISOString() });
+      res.json({ clients: rows.map((r) => toClient(r, now)), tipicoList:lastTipicoList(), sportsbookUrls: await sportsbookUrls(), now: new Date(now).toISOString() });
     } catch (error) {
       next(error);
     }

@@ -1,4 +1,5 @@
 import { pool } from "../../common/db/pool.js";
+import { lastTipicoList } from "../../common/lines/tipicoList.js";
 import { bookUrl } from "./compare.js";
 import { ledger, movement, openingWindow } from "./monitor.js";
 
@@ -136,6 +137,8 @@ export async function freshness() {
       JOIN line_games g USING(book,game_id) WHERE s.book=b.book AND s.state NOT IN ('prices','live')
       AND s.attempted_at>now()-interval '12 minutes' AND (g.start_time IS NULL OR g.start_time>now())) AS held
     FROM (VALUES ('fanduel'),('tipico')) AS b(book)`);
+  const tipico = rows.find(r=>r.book==="tipico");
+  if (tipico) tipico.list = lastTipicoList();
   // Expose health only, never client identities, network addresses, or raw logs.
   if ((await pool.query("SELECT to_regclass('ext_clients') AS clients")).rows[0]?.clients) {
     const clients = await pool.query(`SELECT DISTINCT ON(kind) kind,running,last_seen_at,summary

@@ -3,6 +3,7 @@ import { marketLabels } from "../../../../shared/markets.mjs";
 import { defaults } from "../../../../shared/marketRules.mjs";
 import { phase } from "./api.js";
 import { elapsed, date, precise, odds, signed } from "./tools.js";
+import { listHealth } from "../../common/tipicoHealth.js";
 import { playerUrl, tipicoUrl } from "./fanduel.js";
 
 const states = {
@@ -15,13 +16,18 @@ export function Health({ data, now }) {
   return <div className="p2-health">{data.map(r=>{
     const stale=!r.retrieved || now-Date.parse(r.retrieved)>600000;
     const held=r.held?.length ?? 0;
+    const list=listHealth(r.list,now);
+    const waiting=list?.waiting && !held && !r.warning;
+    const label=r.warning || (list?.problem || waiting ? list.label : stale ? "Stale" : "Prices current");
     return <details key={r.book}>
       <summary><b>{r.book==="fanduel" ? "FanDuel" : "Tipico"}</b>
-        <span className={stale || r.warning ? "p2-red" : held ? "p2-warn" : "p2-green"}>
-          {r.warning || (stale ? "Stale" : "Prices current")}{held ? " · "+held+" held" : ""}</span>
+        <span className={waiting ? "muted" : stale || r.warning || list?.problem ? "p2-red" : held ? "p2-warn" : "p2-green"}>
+          {label}{held ? " · "+held+" held" : ""}</span>
+        {list && <small>NBA list · {elapsed(r.list.checkedAt,now)} ago · {list.detail}</small>}
         <small>Last prices · {when(r.retrieved)}</small>
       </summary>
-      <small>Last attempt · {when(r.attempted)}</small>
+      {waiting && <p>Live games are excluded. New games are checked automatically.</p>}
+      <small>Last game check · {when(r.attempted)}</small>
       <small>Line change · {when(r.line)}</small>
       <small>Odds change · {when(r.odds)}</small>
       {held>0 && <p>Incomplete reads do not refresh stored prices. Quotes expire after 10 minutes.</p>}

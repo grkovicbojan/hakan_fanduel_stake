@@ -1,6 +1,7 @@
 import "./tipico.css";
 import { useEffect, useState } from "react";
 import DataTable from "../../common/DataTable.jsx";
+import { listHealth } from "../../common/tipicoHealth.js";
 import { api } from "./api.js";
 
 // FanDuel compared with Tipico by line (client requirements, December 2026).
@@ -40,23 +41,28 @@ export default function Tipico() {
   const book = (name) => status?.books?.find((b) => b.book === name);
   const fd = book("fanduel");
   const tp = book(BOOK);
+  const list = listHealth(status?.tipicoList, Date.now());
 
   return (
     <section>
       <h2>FanDuel vs {BOOK_NAME}</h2>
       <div className="stats">
         <Stat name="FanDuel" s={fd} empty="no pages yet" />
-        <Stat name={BOOK_NAME} s={tp} empty="no data yet" />
+        <Stat name={BOOK_NAME} s={tp} empty="no data yet" list={list} />
       </div>
       {status?.reviews?.length>0 && <div className="banner warn" role="status">
         Unverified player lines excluded from comparisons
         {status.reviews.map(r=><div key={r.game_name+r.player_key}>{r.game_name} · {r.player_key} · Tipico {r.observed} · FanDuel {r.reference_line ?? "unavailable"}</div>)}
       </div>}
+      {list && (list.problem || !tp?.lines_now) && <p className={list.problem ? "banner warn" : "muted"} role="status">
+        <strong>{list.label}</strong> · Tipico list checked {ago(status.tipicoList.checkedAt)} · {list.detail}.
+        {list.waiting && " Live games are excluded. New games are checked automatically."}
+      </p>}
       {tp && tp.lines_now === 0 && (
         <p className="muted">
           No active Tipico main lines. {tp.last_price_at
             ? "Last main price received " + when(tp.last_price_at) + " (local time)."
-            : "No main price has been recorded yet."} A page check can succeed without finding a main line.
+            : "No main price has been recorded yet."}{!list && " A page check can succeed without finding a main line."}
         </p>
       )}
       <div className="segmented">
@@ -73,11 +79,11 @@ export default function Tipico() {
   );
 }
 
-function Stat({ name, s, empty }) {
+function Stat({ name, s, empty, list }) {
   const live = s && s.lines_now>0 && Date.now() - new Date(s.last_price_at).getTime() < 10 * 60_000;
   return (
     <div className="stat">
-      <span className={`status-dot ${live ? "status-dot--ok" : "status-dot--stale"}`} aria-hidden />
+      <span className={`status-dot ${live ? "status-dot--ok" : list?.waiting ? "status-dot--waiting" : "status-dot--stale"}`} aria-hidden />
       <b>{name}</b>
       <span className="muted">
         {s ? `${s.games_now} games · ${s.lines_now} main prices · last price ${ago(s.last_price_at)}` : empty}

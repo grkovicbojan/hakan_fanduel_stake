@@ -63,3 +63,5 @@
   color: var(--bad-text);
   font-weight: 600;
 }
+
+.stat .status-dot--waiting { background: var(--muted); }

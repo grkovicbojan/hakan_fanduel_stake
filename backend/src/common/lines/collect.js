@@ -5,6 +5,7 @@ import { env } from "../config/env.js";
 import { parseFanduelProps } from "./fanduelProps.js";
 import { fanduelNbaGame, teamsKey } from "./normalize.js";
 import { pool } from "../db/pool.js";
+import { selectTipicoGames } from "./tipicoList.js";
 import { checkGame, recordScan } from "./scans.js";
 import { getGame, ingestPage, saveGames } from "./store.js";
 import {
@@ -61,13 +62,12 @@ export function createTipicoCollector() {
       }
       const at = new Date();
       if (kind === "list") {
-        const games = parseTipicoGameList(html, url);
+        const stats = {};
+        const games = parseTipicoGameList(html, url, stats);
         await saveGames("tipico", games, at);
         const states = new Map((await pool.query(`SELECT game_id,live_at,pre_until FROM line_scans
           WHERE book='tipico' AND game_id=ANY($1::text[])`, [games.map(g=>g.gameId)])).rows.map(r=>[r.game_id,r]));
-        const upcoming = games
-          .filter(g => !states.get(g.gameId)?.live_at && (!g.startTime || new Date(g.startTime)>at || states.get(g.gameId)?.pre_until>at))
-          .sort((a, b) => String(a.startTime).localeCompare(String(b.startTime)));
+        const upcoming = selectTipicoGames(games, states, at, stats.unparsed);
         return res.json({
           games: upcoming.map((g) => ({ url: g.url, name: g.gameName, startTime: g.startTime })),
           playerSections: TIPICO_PLAYER_SECTIONS,

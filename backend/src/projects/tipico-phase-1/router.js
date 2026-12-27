@@ -1,5 +1,6 @@
 import express from "express";
 import { pool } from "../../common/db/pool.js";
+import { lastTipicoList } from "../../common/lines/tipicoList.js";
 import { fixturesByBook } from "../../common/lines/fixtures.js";
 import { compareMainLines } from "./compare.js";
 import {
@@ -19,7 +20,7 @@ export function createLinesRouter() {
         FROM line_reviews r JOIN line_games g USING(book,game_id) JOIN line_scans s USING(book,game_id)
         WHERE r.at>=now()-interval '10 minutes' AND s.state='quarantined' AND s.attempted_at=r.at
         ORDER BY r.game_id,r.player_key,r.at DESC`);
-      res.json({ reference: REFERENCE, books, reviews, now: new Date().toISOString() });
+      res.json({ reference: REFERENCE, books, reviews, tipicoList:lastTipicoList(), now: new Date().toISOString() });
     } catch (error) {
       next(error);
     }
