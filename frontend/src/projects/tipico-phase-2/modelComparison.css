@@ -55,5 +55,12 @@
   .mc-sample summary span {grid-column:2}
   .mc-sample summary span:nth-last-child(2) {margin:0}
   .mc .mc-heading button {font-size:12px}
-  .p2-tabs button.mc-tab {overflow-wrap:anywhere}
+  .mc-metrics {max-height:none;overflow:visible;border:0}
+  .mc-metrics thead {position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
+  .mc-metrics :is(table,tbody,tr) {display:block}
+  .mc-metrics tr {border:1px solid var(--line);border-radius:8px;margin-bottom:8px;padding:6px 10px}
+  .mc-metrics tbody th {display:block;position:static;font-weight:700;color:#20467c}
+  .mc-metrics tbody :is(th,td) {border:0;padding:3px 0;white-space:normal}
+  .mc-metrics td {display:flex;justify-content:space-between;gap:12px}
+  .mc-metrics td:before {content:attr(data-label);color:#53647b;text-align:left;overflow-wrap:anywhere}
 }

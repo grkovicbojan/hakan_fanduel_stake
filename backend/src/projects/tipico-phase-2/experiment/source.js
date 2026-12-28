@@ -46,6 +46,11 @@ FROM line_odds o JOIN line_games g USING(book,game_id) LEFT JOIN line_scans s US
 JOIN p2_games p USING(game_id)
 WHERE o.book='fanduel' AND o.market='points' AND source IN ('main','milestone','alt')
   AND o.gone_at IS NULL AND odds>1 AND o.last_seen_at=g.main_seen_at
+  AND NOT EXISTS (
+    SELECT 1 FROM line_odds other
+    WHERE other.book=o.book AND other.game_id=o.game_id AND other.player_key=o.player_key
+      AND other.market=o.market AND other.source IN ('main','milestone') AND other.gone_at IS NULL
+      AND other.last_seen_at<>o.last_seen_at)
   AND o.last_seen_at<least(p.live_at,s.live_at,greatest(p.starts,p.pre_until),coalesce(g.start_time,s.scheduled))
 GROUP BY o.game_id,o.player_key,o.market,o.last_seen_at
 HAVING count(*) FILTER (WHERE source='main')=2 AND count(DISTINCT line) FILTER (WHERE source='main')=1

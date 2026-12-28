@@ -12,7 +12,14 @@ test('Blind experiment: same timestamp, complete ladder, pre-match cutoff and re
   await ensureLineSchema();
   await pool.query(schema);
   const client=await pool.connect();
-  t.after(async()=>{await client.query('ROLLBACK');client.release();await pool.end();});
+  t.after(async()=>{
+    try {
+      await client.query('ROLLBACK');
+      for (const table of ['line_odds_history','line_odds','line_games','p2_games']) {
+        await client.query("DELETE FROM "+table+" WHERE game_id IN ('model-fanduel','model-tipico')");
+      }
+    } finally { client.release();await pool.end(); }
+  });
   await client.query('BEGIN');
   const base=new Date('2026-12-20T16:00:00Z');
   const kickoff=new Date(+base+90000);
@@ -39,6 +46,13 @@ test('Blind experiment: same timestamp, complete ladder, pre-match cutoff and re
   }
   // Only one of five milestones changed at the second observation.
   await post('fanduel',10,'milestone','over',9.5,1.22,'change');
+  // A later mutable page with stale milestone rows must not enter the report.
+  const updateTime=new Date(+base+20000);
+  await client.query("UPDATE line_games SET main_seen_at=$1 WHERE game_id='model-fanduel'",[updateTime]);
+  for (const [source,side,line] of [['main','over',17.5],['main','under',17.5],['alt','over',13.5]]) {
+    await client.query(`INSERT INTO line_odds(book,game_id,player_key,market,side,line,source,section,player_name,odds,first_seen_at,last_seen_at,changed_at)
+      VALUES ('fanduel','model-fanduel','fixture','points',$1,$2,$3,'test','Fixture Player',1.8,$4,$4,$4)`,[side,line,source,updateTime]);
+  }
   await client.query('COMMIT');
   await client.query('BEGIN READ ONLY');
   const samples=(await collectSamples(client)).filter(r=>r.gameId==='model-fanduel');
@@ -47,8 +61,4 @@ test('Blind experiment: same timestamp, complete ladder, pre-match cutoff and re
   assert.equal(samples[0].tp.odds,1.9);
   assert.equal(samples[0].actual,1.8*1.07);
   assert.equal(samples[0].models.every(Number.isFinite),true);
-  await client.query('ROLLBACK');
-  for (const table of ['line_odds_history','line_odds','line_games','p2_games']) {
-    await client.query("DELETE FROM "+table+" WHERE game_id IN ('model-fanduel','model-tipico')");
-  }
 });

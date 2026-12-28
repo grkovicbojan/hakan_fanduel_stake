@@ -15,7 +15,7 @@ const names=['Two-point logit','Four nearby milestones','All milestones'];
 const goal=1000;
 
 function Selector({label,value,options,onChange}) {
-  return <label>{label}<select value={value} onChange={e=>onChange(e.target.value)}>
+  return <label>{label}<select aria-label={label} value={value} onChange={e=>onChange(e.target.value)}>
     {options.map(([v,text])=><option key={v} value={v}>{text}</option>)}
   </select></label>;
 }
@@ -60,7 +60,7 @@ function Summary({stats,rows,minimum}) {
       <section key={models[i]} className={'mc-model mc-m'+i}>
         <h3>{models[i]}</h3><small>{names[i]}</small>
         <b>{percent(m.total/m.n)}</b>
-        <small>Mean absolute error</small>
+        <small>Mean absolute % error</small>
         <div className="mc-track"><i style={{width:(n && maxMean?100*m.total/m.n/maxMean:0)+'%'}}/></div>
         <div>Max error <strong>{n?percent(m.max):'—'}</strong></div>
       </section>)}</div>
@@ -68,24 +68,25 @@ function Summary({stats,rows,minimum}) {
     <Breakdown groups={stats.groups}/>
     <div className="mc-block">
       <h3>Value accuracy</h3>
-      <p>{integer(common[0].valueN)} common selections with a matching Tipico MAIN price. Only the last confirmed price at or before the FanDuel read, less than 10 minutes old, is used.</p>
-      <div className="mc-table"><table>
+      <p>{integer(common[0].valueN)} common selections with a matching Tipico MAIN price. Small samples are not reliable evidence of profitability. Only the last confirmed price at or before the FanDuel read, less than 10 minutes old, is used.</p>
+      <div className="mc-table mc-metrics"><table>
         <thead><tr><th>Model</th><th>Mean |Δ Value|</th><th>False positive / positive</th>
           <th>False / predicted ≥ {minimum}%</th><th>Missed / actual ≥ {minimum}%</th></tr></thead>
         <tbody>{common.map((m,i)=><tr key={models[i]}><th>{models[i]}</th>
-          <td>{m.valueN?(m.valueError/m.valueN).toFixed(2)+' pp':'—'}</td>
-          <td>{ratio(m.falsePositive,m.positive)}</td><td>{ratio(m.falseSignals,m.signals)}</td>
-          <td>{ratio(m.missed,m.actualSignals)}</td></tr>)}</tbody>
+          <td data-label="Mean |Δ Value|">{m.valueN?(m.valueError/m.valueN).toFixed(2)+' pp':'—'}</td>
+          <td data-label="False positive / positive">{ratio(m.falsePositive,m.positive)}</td><td data-label={`False / predicted ≥ ${minimum}%`}>{ratio(m.falseSignals,m.signals)}</td>
+          <td data-label={`Missed / actual ≥ ${minimum}%`}>{ratio(m.missed,m.actualSignals)}</td></tr>)}</tbody>
       </table></div>
       <small>pp = percentage points. False positive: predicted Value &gt; 0 but benchmark Value ≤ 0. The last two columns use your experiment cutoff. A zero denominator is shown as —.</small>
     </div>
     <div className="mc-block">
       <h3>Coverage &amp; insufficient data</h3>
       <p>All {integer(rows.length)} eligible targets in this filter, including cases where one or more models could not estimate.</p>
-      <div className="mc-table"><table>
+      <div className="mc-table mc-metrics"><table>
         <thead><tr><th>Model</th><th>Scored</th><th>Coverage</th><th>Skipped</th><th>Mean error on own sample</th></tr></thead>
         <tbody>{available.map((m,i)=><tr key={models[i]}><th>{models[i]}</th>
-          <td>{integer(m.n)}</td><td>{percent(100*m.n/rows.length)}</td><td>{integer(rows.length-m.n)}</td><td>{percent(m.total/m.n)}</td></tr>)}</tbody>
+          <td data-label="Scored">{integer(m.n)}</td><td data-label="Coverage">{percent(100*m.n/rows.length)}</td>
+          <td data-label="Skipped">{integer(rows.length-m.n)}</td><td data-label="Mean error on own sample">{percent(m.total/m.n)}</td></tr>)}</tbody>
       </table></div>
       {missing.map((reasons,i)=><small key={i}><strong>{models[i]}: </strong>
         {Object.entries(reasons).map(([key,n])=>failures[key]+': '+integer(n)).join(' · ') || 'No exclusions'}</small>)}
@@ -150,7 +151,7 @@ function Evidence({rows,margin}) {
 function Method({margin}) {
   return <details className="mc-method">
     <summary>How the experiment works</summary>
-    <p>NBA Player Points · pre-match only. A selection is a game, player, market, side and threshold. A distinct line counts both sides once. MAIN and exact milestone equivalents are excluded as targets. No ALT price, including the opposite side, enters any estimator.</p>
+    <p>NBA Player Points · pre-match only. We use eligible FanDuel ALT lines as test targets even when no Tipico price is available. Use “Only matching Tipico lines” for the smaller paired sample. A selection is a game, player, market, side and threshold. A distinct line counts both sides once. MAIN and exact milestone equivalents are excluded as targets. No ALT price, including the opposite side, enters any estimator.</p>
     <p>All three models use the same FanDuel observation time and {margin}% margin. We require a two-sided MAIN and a simultaneous record of all open milestone inputs. For repeated observations we prefer four surrounding milestones, then Tipico coverage, then the earliest observation. Neither the result nor the error is used to select it.</p>
     <p><strong>Current</strong> uses production logit interpolation with its consistent MAIN anchor. <strong>Local</strong> uses two milestones below and two above. <strong>Complete</strong> uses the full ladder. Both experimental models add the normalized MAIN and fit a quadratic to log-odds with weight 1 / (1 + distance in points).</p>
     <p>Milestone Over probability = 1 / (odds × {1+margin/100}). MAIN Over probability = Under odds / (Over odds + Under odds). The benchmark is the withheld ALT × {1+margin/100}. Errors are |estimate / benchmark − 1| × 100. Value is (Tipico / fair odds − 1) × 100.</p>
@@ -195,8 +196,10 @@ function ModelComparison({admin}) {
       <div className="mc-progress">
         <div><strong>{integer(summary.count)} / {integer(goal)}</strong> distinct lines scored by all three models
           <progress value={Math.min(goal,summary.count)} max={goal}/></div>
-        <small>{precise(report.asof)} · Fixed margin {report.margin}% · v{report.version}</small>
+        <small>Run: {precise(report.asof)} · Fixed margin {report.margin}% · v{report.version}</small>
       </div>
+      {!busy && Date.now()-Date.parse(report.asof)>3600000 &&
+        <p className="mc-notice">Showing a saved report over an hour old. Reload for an updated comparison.</p>}
       <Method margin={report.margin}/>
       <div className="mc-controls">
         <Selector label="Side" value={filters.side} onChange={choose('side')} options={Object.entries(sides)}/>

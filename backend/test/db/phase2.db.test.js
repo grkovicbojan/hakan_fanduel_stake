@@ -62,6 +62,11 @@ before(async () => {
 });
 after(async () => { server?.close(); await monitor.stop(); await pool.end(); });
 
+test("Model Comparison requires Phase 2 access and only administrators can force a rebuild", async () => {
+  assert.equal((await call("/model-comparison",null,"")).status,403);
+  assert.equal((await call("/model-comparison",{},"first")).status,403);
+});
+
 test("12: independent FanDuel movement alerts on every step including a return, without Tipico", async () => {
   for (const x of [14.5,15.5,18.5,24.5,22.5,14.5]) await post("fanduel",main(x));
   assert.equal(sent[0].type,"publication");
