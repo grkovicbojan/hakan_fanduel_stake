@@ -13,6 +13,7 @@ const fail = error => logger.error("Phase 2 monitor", { error: error.message });
 const passed = date => date && +new Date(date) <= Date.now();
 const prices = r => [r.fdOdds, r.tpOdds, r.model?.fair];
 const valueInputs = r => [r.kind,r.fdOdds,r.tpOdds,r.alreadyFair,r.inputs];
+const valueSettleMs = 1000;
 const lines = r => [r.fdLine, r.tpLine, r.reference];
 // PostgreSQL JSONB can reorder object keys without changing the quote.
 const differs = (a,b,select) => !isDeepStrictEqual(select(a),select(b));
@@ -72,6 +73,7 @@ export class Monitor {
   changes = new EventEmitter();
   games = new Map();
   pendingLive = new Set();
+  valueTimers = new Set();
   queue = Promise.resolve();
   confirmed = false;
   ready = false;
@@ -98,6 +100,9 @@ export class Monitor {
 
   stop() {
     clearInterval(this.timer);
+    for (const timer of this.valueTimers) clearTimeout(timer);
+    this.valueTimers.clear();
+    this.valueQuotes.clear();
     savedPages.off("saved", this.saved);
     savedPages.off("live", this.live);
     this.ready = false;
@@ -194,29 +199,54 @@ export class Monitor {
     const quotes = this.notifyValues ? new Map() : null;
     const rows = project(active, this.confirmed, quotes);
     this.expiry = new Map(rows.map(r => [r.key,r.expires]));
-    // Both source snapshots are committed. Start time-sensitive delivery
-    // without waiting for the board ledger or blocking the next observation.
+    // Stage only Telegram Value alerts. The board, history and device
+    // notifications still see every committed observation immediately.
     if (quotes) this.observeValues(quotes, initial);
     await this.save(rows, active, initial);
   }
 
   observeValues(quotes, initial) {
-    const previous = this.valueQuotes;
-    this.valueQuotes = quotes;
-    if (initial) return;
-    // The Tipico selection is stable across switches from estimate to ALT or MAIN.
+    if (!initial && !this.ready) return;
+    const current = new Map(), batch = new Map();
     const at = new Date();
-    const changes = [];
+    // FanDuel can repaint milestones and MAIN in separate updates. Keep one
+    // version per Tipico selection, even when its price source switches.
+    // An unchanged scan refreshes expiry without restarting the quiet period.
     for (const [bet,row] of quotes) {
-      const prior = previous.get(bet);
-      if (!prior || differs(row,prior,valueInputs)) changes.push({row,prior,at});
+      const prior = this.valueQuotes.get(bet);
+      if (!initial && prior && !differs(row,prior.row,valueInputs)) {
+        prior.row = row;
+        current.set(bet,prior);
+      } else {
+        const version = {row,at};
+        current.set(bet,version);
+        if (!initial) batch.set(bet,version);
+      }
     }
-    if (!changes.length) return;
+    this.valueQuotes = current;
+    if (!batch.size) return;
+    // Share a timer for this observation, not a global cooldown. Drain any
+    // refreshes already queued by the collectors before checking versions.
+    const timer = setTimeout(() => {
+      this.valueTimers.delete(timer);
+      this.schedule(() => this.sendStableValues(batch));
+    },valueSettleMs);
+    timer.unref();
+    this.valueTimers.add(timer);
+  }
+
+  sendStableValues(batch) {
+    if (!this.ready || !this.notifyValues) return;
+    // Identity also invalidates A -> B -> A and withdrawn/relisted quotes,
+    // including while an earlier card is rendering or waiting for delivery.
     const expired = row => {
       const latest = this.valueQuotes.get(row.bet);
-      return !latest || this.closed(latest) || differs(row,latest,valueInputs);
+      return !latest || latest !== batch.get(row.bet) || this.closed(latest.row);
     };
-    Promise.resolve().then(()=>this.notifyValues(changes,expired)).catch(fail);
+    const changes = [];
+    for (const {row,at} of batch.values()) if (!expired(row)) changes.push({row,at});
+    // Never hold the monitor's refresh queue open for a network request.
+    if (changes.length) Promise.resolve(this.notifyValues(changes,expired)).catch(fail);
   }
 
   async save(rows, active, initial) {

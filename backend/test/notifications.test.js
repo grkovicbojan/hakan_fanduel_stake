@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { testDb } from './db.js';
 import { Users } from '../src/common/users.js';
 import { AccountBots } from '../src/projects/tipico-phase-2/accountBots.js';
+import { Monitor } from '../src/projects/tipico-phase-2/monitor.js';
+import { project } from '../src/projects/tipico-phase-2/compare.js';
 import { ProjectAlerts, snapshotChanges } from '../src/common/projectAlerts.js';
 import { BETBURGER, SPORTSBOOK, PHASE1, PHASE2 } from '../../shared/projects.mjs';
 
@@ -239,6 +241,72 @@ test('Value updates serialize per destination, survive restart and advance only 
   assert.doesNotMatch(mock.lastBody.get('caption'),/VALUE UPDATE/);
   assert.equal(mock.sent.length,5);
   await assert.rejects(bots.save(slot,{...cfg,updates:{rise:-1}}),/Check the Value/);
+});
+
+test('Murray and Podziemski: staggered milestone and MAIN prices send one final Value per player',async t=>{
+  const {bots,mock}=await fixture(t);
+  await bots.save('~internal',{...team,enabled:true,events:['value'],updates:{format:'text'}});
+  const deliveries=[];
+  const monitor=new Monitor(()=>{},(changes,expired)=>{
+    const delivery=bots.broadcastValues(changes,expired);
+    deliveries.push(delivery);
+    return delivery;
+  });
+  monitor.ready=true;
+  t.after(()=>monitor.stop());
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.parse('2026-12-28T20:57:40.129Z')});
+  const advance=async ms=>{
+    t.mock.timers.tick(ms);
+    await monitor.queue;
+    await Promise.all(deliveries.splice(0));
+  };
+  // Replay both bursts together. Stage 0 is the last accepted price; stage
+  // 1 has the new milestones but still the previous MAIN pair.
+  function player(name,target,side,tipico,main,ladder) {
+    const row=(book,line,odds,side,source='main')=>({
+      book,game_id:book,teams_key:'gsw-phx',game_name:'Golden State Warriors @ Phoenix Suns',
+      player_name:name,player_key:name.toLowerCase().replaceAll(' ',''),market:'points',
+      line,side,source,odds,last_seen_at:new Date()
+    });
+    return [row('tipico',target,tipico,side),row('fanduel',main[0],main[1],'over'),
+      row('fanduel',main[0],main[2],'under'),
+      ...ladder.map(([x,o])=>row('fanduel',x-0.5,o,'over','milestone'))];
+  }
+  const even=1+100/114;
+  const murray=i=>player('Dejounte Murray',13.5,'under',i?1.80:1.90,
+    [[12.5,1+100/130,1+100/102],[12.5,even,even],[12.5,1+100/102,1+100/130]][i],
+    i?[[5,1+1/30],[10,1+100/265],[15,2.72],[20,7],[25,18]]:
+      [[5,1.02],[10,1.3125],[15,2.42],[20,6],[25,15]]);
+  const podziemski=i=>player('Brandin Podziemski',16.5,'over',1.75,
+    [[17.5,1+100/136,2.02],[18.5,1+100/106,1.8],[18.5,even,even]][i],
+    i?[[10,1+1/18],[15,1+100/295],[20,2.12],[25,4.1],[30,9.3],[35,18]]:
+      [[10,1+100/1450],[15,1+100/265],[20,2.22],[25,4.4],[30,9.7],[35,21]]);
+  function observe(a,b) {
+    const quotes=new Map();
+    project([...murray(a),...podziemski(b)],false,quotes);
+    monitor.observeValues(quotes,false);
+    return [...quotes.values()].map(row=>row.value.toFixed(2));
+  }
+  assert.deepEqual(observe(0,0),['3.31','2.67']);
+  await advance(2000);
+  assert.equal(mock.sent.length,2);
+  assert.deepEqual(observe(1,1),['4.44','3.95']);
+  await advance(186);
+  observe(1,2);
+  await advance(243);
+  assert.deepEqual(observe(2,2),['6.90','5.56']);
+  await advance(756);
+  assert.equal(mock.sent.length,2);
+  await advance(1);
+  assert.match(mock.sent[2].text,/\+2\.67% → \+5\.56%/);
+  await advance(243);
+  assert.equal(mock.sent.length,4);
+  assert.match(mock.sent[3].text,/\+3\.31% → \+6\.90%/);
+  assert.match(mock.sent[3].text,/21:57:42 CET/);
+  const history=await bots.history.list({project:PHASE2});
+  assert.equal(history.length,4);
+  assert.ok(history.every(h=>h.status==='Accepted' && !/\+4\.44%|\+3\.95%/.test(h.subject)));
+  assert.match(history[0].valueSnapshot,/Observed 2026-12-28T20:57:42\.558Z/);
 });
 
 test('An accepted pre-upgrade Value remains the baseline; failed and unrelated records do not replace it', async t=>{

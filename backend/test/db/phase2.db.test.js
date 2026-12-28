@@ -411,7 +411,16 @@ test("a confirmed score change closes both books, never revives them, and does n
   assert.ok(stored.length===2 && stored.every(r=>r.live_at && !r.success_at));
 });
 
+function valueClock(t) {
+  t.mock.timers.enable({apis:['setTimeout']});
+  return async (ms=1000)=>{
+    t.mock.timers.tick(ms);
+    await monitor.queue;
+  };
+}
+
 test('A milestone-only update can alert before ALT; the last accepted Value survives repricing and push is independent',async t=>{
+  const settle=valueClock(t);
   const {valueAlertFor,valueMessage}=await import('../../src/projects/tipico-phase-2/valueAlerts.js');
   const {defaults}=await import('../../../shared/marketRules.mjs');
   const game={teamsKey:'early-game',gameId:'early-fd'};
@@ -435,36 +444,49 @@ test('A milestone-only update can alert before ALT; the last accepted Value surv
   const samples = odds=>[curve[0],price(14.5,odds,'milestone'),curve[2]];
   await post('tipico',[price(14.5,2)],tipico);
   await post('fanduel',samples(1.9),game);
+  await settle();
   assert.equal(values.length,0);
   await post('fanduel',samples(1.6),game);
+  assert.ok(sent.slice(ordinary).some(e=>e.type==='forecast' && e.row.fdGame===game.gameId));
+  assert.equal(values.length,0);
+  await settle();
   assert.equal(values.length,1);
   assert.match(values[0],/Milestone estimate/);
   assert.match(values[0],/15\+ @ 1\.6000/);
   assert.equal(first(),false);
   await post('fanduel',samples(1.61),game);
   await post('fanduel',[...main(15.5),...samples(1.61)],game);
+  await settle();
   assert.equal(values.length,1);
   await post('fanduel',[...main(15.5),...samples(1.9)],game);
+  await settle();
   assert.equal(first(),true);
   assert.equal(values.length,1);
   await post('fanduel',[...main(15.5),...samples(1.6)],game);
+  await settle();
   assert.equal(values.length,1);
   await post('fanduel',[...main(15.5),...samples(1.6),price(14.5,2,'alt')],game);
+  await settle();
   assert.equal(values.length,1);
   await post('fanduel',[...main(15.5),...samples(1.6),price(14.5,1.7,'alt')],game);
+  await settle();
   assert.equal(values.length,1);
   await post('tipico',[price(14.5,2.25)],tipico);
+  await settle();
   assert.equal(values.length,2);
   assert.match(values[1],/FanDuel ALT Over 14\.5 @ 1\.7000/);
   assert.doesNotMatch(values[1],/Milestone estimate/);
   await monitor.refresh(true);
   await monitor.refresh();
+  await settle();
   assert.equal(values.length,2);
   assert.ok(sent.slice(ordinary).some(e=>e.type==='publication' && e.row.fdGame===game.gameId));
   assert.equal(sent.slice(ordinary).some(e=>e.type==='value'),false);
-  assert.ok(sent.slice(ordinary).some(e=>e.type==='forecast'));
+  await post('tipico',[price(14.5,2.5)],tipico);
+  await settle(500);
   await post('fanduel',main(16.5),{...game,live:true});
   await post('tipico',[price(14.5,3)],tipico);
+  await settle();
   assert.equal(values.length,2);
 });
 
@@ -489,6 +511,7 @@ test("Player visibility is private, survives new prices and ALT replacement, and
 });
 
 test("Sengun 18:35: copied 21.5 odds on a new 20.5 line cannot create a false +4.94% alert",async t=>{
+  const settle=valueClock(t);
   const fixture={teamsKey:"okc-hou",gameId:"36468731"};
   const name=r=>({...r,playerName:"Alperen Sengun",playerKey:"alperensengun"});
   const oldUnder=1+100/128;
@@ -506,9 +529,11 @@ test("Sengun 18:35: copied 21.5 odds on a new 20.5 line cannot create a false +4
   const blocked={...fixture,quick:true};
   await post("fanduel",pair(20.5,2,oldUnder,1+100/130),blocked);
   await post("fanduel",pair(20.5,2,oldUnder,1+100/130),blocked);
+  await settle();
   const current=async()=> (await json("/board")).rows.filter(r=>r.fdGame===fixture.gameId);
   assert.equal((await current()).length,0);
   await post("fanduel",pair(20.5,1.8,nextUnder,oldUnder),blocked);
+  await settle();
   const under=(await current()).find(r=>r.side==="under" && r.kind==="main");
   assert.equal(under.fdOdds,nextUnder);
   assert.ok(under.value<0);

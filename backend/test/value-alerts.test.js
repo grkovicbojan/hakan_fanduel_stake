@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { project } from '../src/projects/tipico-phase-2/compare.js';
+import { Monitor } from '../src/projects/tipico-phase-2/monitor.js';
 import { valueAlertFor, valueMessage } from '../src/projects/tipico-phase-2/valueAlerts.js';
 import { defaults } from '../../shared/marketRules.mjs';
 
@@ -19,6 +20,74 @@ const snapshot = rows => {
 };
 const at=new Date('2026-12-25T13:00:24.939Z');
 const notify=(row,accepted,rules=defaults)=>valueAlertFor({row,at},rules,accepted?.value);
+
+function valueMonitor(t) {
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:+at});
+  const alerts=[];
+  const monitor=new Monitor(()=>{},(changes,expired)=>{
+    for (const change of changes) {
+      const alert=valueAlertFor(change,defaults,alerts.at(-1)?.row.value);
+      if (alert && !expired(alert.row)) alerts.push({...alert,stale:()=>expired(alert.row)});
+    }
+  });
+  monitor.ready=true;
+  t.after(()=>monitor.stop());
+  const observe=(row,initial=false)=>monitor.observeValues(new Map(row?[[row.bet,row]]:[]),initial);
+  const advance=async ms=>{t.mock.timers.tick(ms);await monitor.queue;};
+  return {monitor,observe,advance,alerts};
+}
+
+test('Value settling uses the last quote, not the highest estimate, across a switch to posted ALT',async t=>{
+  const {observe,advance,alerts}=valueMonitor(t);
+  const ladder=[milestone(9.5,1.25),milestone(14.5,1.6),milestone(19.5,2.3),tp(14.5,2)];
+  const [estimate]=snapshot(ladder);
+  const [actual]=snapshot([...ladder,fd(14.5,1.95,'over','alt')]);
+  assert.ok(notify(estimate));
+  assert.equal(notify(actual),null);
+  observe(estimate);
+  await advance(900);
+  observe(actual);
+  await advance(1000);
+  assert.equal(alerts.length,0);
+  observe(estimate);
+  await advance(300);
+  observe({...actual,fdOdds:1.7});
+  await advance(1000);
+  assert.equal(alerts.length,1);
+  assert.equal(alerts[0].row.fdOdds,1.7);
+  assert.equal(alerts[0].last,null);
+});
+
+test('Value settling cancels withdrawals, stale versions, expired quotes and shutdown without replay',async t=>{
+  const {monitor,observe,advance,alerts}=valueMonitor(t);
+  const [row]=snapshot([tp(15.5,2),fd(15.5,1.7)]);
+  observe(row,true);
+  observe(row);
+  await advance(1000);
+  assert.equal(alerts.length,0);
+  const better={...row,tpOdds:2.1};
+  observe(better);
+  await advance(700);
+  observe(null);
+  observe(better);
+  await advance(300);
+  assert.equal(alerts.length,0);
+  await advance(700);
+  assert.equal(alerts.length,1);
+  assert.equal(alerts[0].stale(),false);
+  observe(row);
+  observe(better);
+  assert.equal(alerts[0].stale(),true);
+  await advance(1000);
+  observe({...row,tpOdds:2.2,expires:Date.now()+500});
+  await advance(1000);
+  observe({...row,tpOdds:2.3,start:new Date(Date.now()+500)});
+  await advance(1000);
+  observe({...row,tpOdds:2.4});
+  await monitor.stop();
+  await advance(1000);
+  assert.equal(alerts.length,1);
+});
 
 test('A short-lived pre-ALT value is evaluated at observation time, before later input corrections',()=>{
   const sample = (over,under,m)=>snapshot([
