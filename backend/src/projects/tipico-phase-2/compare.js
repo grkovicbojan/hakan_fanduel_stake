@@ -21,7 +21,9 @@ function modelInputs(rows) {
   return {
     milestones: rows.filter(r => r.source === "milestone" && r.side === "over" && r.odds > 1)
       .map(r => [r.line, r.odds]).sort((a,b) => a[0]-b[0]),
-    main: [main[0]?.line, main.find(r => r.side === "over")?.odds, main.find(r => r.side === "under")?.odds]
+    // Use the same representation before and after a JSONB round trip.
+    main: [main[0]?.line ?? null, main.find(r => r.side === "over")?.odds ?? null,
+      main.find(r => r.side === "under")?.odds ?? null]
   };
 }
 

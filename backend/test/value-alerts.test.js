@@ -171,3 +171,36 @@ test('A rejected photo can fall back to HTML, but transport ambiguity cannot sen
   await assert.rejects(sendTelegram(config,'test',null,async()=>{attempts++;throw Error('timeout');},presentation));
   assert.equal(attempts,1);
 });
+
+test('Telegram shows the alert instant to the second and the game start separately in German time',async()=>{
+  const {renderValueCard}=await import('../src/projects/tipico-phase-2/valueCard.js');
+  const [source]=snapshot([tp(16.5,2),fd(16.5,1.70)]);
+  const row={...source,start:'2026-12-29T02:10:00Z'};
+  assert.equal(updateRules({zone:'America/New_York'}).zone,'Europe/Berlin');
+  for (const last of [null,3.09]) {
+    const event={row,last,rules:{zone:'UTC'},at:'2026-12-28T13:06:47.222Z'};
+    const first=valueMessage(event);
+    const next=valueMessage({...event,at:'2026-12-28T13:06:53.102Z'});
+    assert.equal(first.card.alert.stamp,'28.12.2026 · 14:06:47 CET');
+    assert.equal(next.card.alert.time,'14:06:53 CET');
+    assert.equal(first.card.start,'29.12.2026 · 03:10 CET');
+    assert.ok(first.text.includes('Alert · '+first.card.alert.stamp));
+    assert.ok(first.text.includes('Game start · '+first.card.start));
+    assert.ok(first.snapshot.includes('Observed '+event.at));
+    assert.notDeepEqual(await renderValueCard(first.card),await renderValueCard(next.card));
+  }
+});
+
+test('German time handles summer midnight, the skipped spring hour and the repeated autumn hour',()=>{
+  const [source]=snapshot([tp(16.5,2),fd(16.5,1.7)]);
+  const card=(at,start)=>valueMessage({at,row:{...source,start}}).card;
+  const summer=card('2026-06-30T22:00:05Z',null);
+  assert.equal(summer.alert.stamp,'01.07.2026 · 00:00:05 CEST');
+  assert.equal(summer.start,'Pending');
+  const spring=card('2026-03-29T00:59:59Z','2026-03-29T01:00:00Z');
+  assert.equal(spring.alert.time,'01:59:59 CET');
+  assert.equal(spring.start,'29.03.2026 · 03:00 CEST');
+  const autumn=card('2026-10-25T00:30:00Z','2026-10-25T01:30:00Z');
+  assert.equal(autumn.alert.time,'02:30:00 CEST');
+  assert.equal(autumn.start,'25.10.2026 · 02:30 CET');
+});

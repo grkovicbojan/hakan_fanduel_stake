@@ -512,3 +512,56 @@ test("Sengun 18:35: copied 21.5 odds on a new 20.5 line cannot create a false +4
   const h=await json("/history?game=36468731&player=alperensengun");
   assert.deepEqual(h.moves.map(r=>[r.fdLine,r.under]),[[21.5,oldUnder],[20.5,nextUnder]]);
 });
+
+test("estimate history: unchanged JSONB inputs do not rewrite results; retain changes and returns", async () => {
+  const fd = { teamsKey:"history-replay", gameId:"history-fd" };
+  const tp = { ...fd, gameId:"history-tp" };
+  const selection = "history-fd:history-tp:dylanharper:alt:over";
+  const history = async () => (await pool.query(
+    "SELECT prediction FROM p2_estimates WHERE key=$1 ORDER BY id", [selection]
+  )).rows.map(r=>r.prediction);
+  const version = async () => (await pool.query(
+    "SELECT xmin::text AS version FROM p2_results WHERE key=$1", [selection]
+  )).rows[0].version;
+
+  // The MAIN anchor is initially absent. JSON arrays store missing prices as null.
+  await post("fanduel",curve,fd);
+  await post("tipico",[price(14.5,1.90)],tp);
+  const initial = await version();
+  await monitor.refresh();
+  await monitor.refresh(true);
+  await post("fanduel",[...curve].reverse(),fd);
+  assert.equal((await history()).length,1);
+  assert.equal(await version(),initial);
+
+  // The target is itself a milestone: the fair price stays the same when
+  // the other samples or MAIN change. These are real input changes.
+  const anchored = [...main(17.5),...curve];
+  await post("fanduel",anchored,fd);
+  const changed = [...anchored.slice(0,-1),price(19.5,2.5,"milestone")];
+  await post("fanduel",changed,fd);
+  await post("fanduel",changed,fd);
+  await post("fanduel",anchored,fd);
+  await post("tipico",[price(14.5,1.95)],tp);
+  const last = await version();
+  await monitor.refresh();
+  const predictions = await history();
+  assert.deepEqual(predictions.map(p=>[p.inputs.main[0],p.inputs.milestones.at(-1)[1],p.tpOdds]),[
+    [null,2.3,1.90],[17.5,2.3,1.90],[17.5,2.5,1.90],[17.5,2.3,1.90],[17.5,2.3,1.95]
+  ]);
+  assert.equal(new Set(predictions.map(p=>p.fair)).size,1);
+  assert.equal(await version(),last);
+});
+
+test("estimate history: player details and archive retain successive changes and returns", async () => {
+  const fd = {teamsKey:"archive-test",gameId:"archive-fd"};
+  const tp = {teamsKey:"archive-test",gameId:"archive-tp"};
+  await post("fanduel",[...main(17.5),...curve],fd);
+  for (const odds of [1.9,1.95,1.9]) await post("tipico",[price(14.5,odds)],tp);
+  const details = await json("/history?game=archive-fd&player=dylanharper");
+  const archive = await json("/estimates?q=Dylan%20Harper");
+  const matching = items => items.filter(r=>r.prediction.fdGame===fd.gameId && r.prediction.side==="over");
+  const rows = matching(details.estimates);
+  assert.deepEqual(rows.map(r=>r.prediction.tpOdds),[1.9,1.95,1.9]);
+  assert.deepEqual(matching(archive).map(r=>r.predicted_at),rows.map(r=>r.predicted_at).reverse());
+});

@@ -1,9 +1,11 @@
+export const telegramTimeZone = 'Europe/Berlin';
+
 // Values and thresholds are percentages. Changes are percentage points.
 export const updateDefaults = Object.freeze({
   useMinimum: true, decreases: false, useDrop: true, drop: 1,
   useRise: true, rise: 1, useFloor: false, floor: 5,
   useLevels: false, levels: [], combine: 'all',
-  zone: 'Europe/Berlin', format: 'photo'
+  zone: telegramTimeZone, format: 'photo'
 });
 
 export function updateRules(input = {}) {
@@ -19,7 +21,11 @@ export function updateRules(input = {}) {
       !Array.isArray(rules.levels) || (rules.useLevels && !rules.levels.length) ||
       !rules.levels.every(n=>Number.isFinite(n) && n>=0)) return null;
   rules.levels=[...new Set(rules.levels)].sort((a,b)=>a-b);
-  try { new Intl.DateTimeFormat('en-GB',{timeZone:rules.zone}); } catch { return null; }
+  // Accept old saved preferences, but use German time for every destination.
+  if (rules.zone !== telegramTimeZone) {
+    try { new Intl.DateTimeFormat('en-GB',{timeZone:rules.zone}); } catch { return null; }
+    rules.zone = telegramTimeZone;
+  }
   return rules;
 }
 

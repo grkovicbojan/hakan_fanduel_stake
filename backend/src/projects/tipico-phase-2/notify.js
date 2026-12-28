@@ -1,4 +1,5 @@
 import { deliveryFor, recipientProfiles } from "./personal.js";
+import { germanTime } from "./telegramTime.js";
 import { PHASE2 } from '../../../../shared/projects.mjs';
 import webpush from "web-push";
 import { pool } from "../../common/db/pool.js";
@@ -38,10 +39,10 @@ export function message({ type, row: r, at }) {
         r.tpLine != null && `Tipico ${r.tpLine} @ ${fixed(r.tpOdds)}`].filter(Boolean).join(" · "),
     r.oldOver!=null && `Previous: Over ${fixed(r.oldOver)} / Under ${fixed(r.oldUnder)}`,
     r.value!=null && r.ev==null && `Value ${r.value.toFixed(2)}%`,
-    r.fair && `${r.model ? "Fair" : "Adjusted"} ${fixed(r.fair)}${r.ev == null ? "" : " · EV " + r.ev.toFixed(2) + "%"}`,
-    new Date(at).toISOString()
+    r.fair && `${r.model ? "Fair" : "Adjusted"} ${fixed(r.fair)}${r.ev == null ? "" : " · EV " + r.ev.toFixed(2) + "%"}`
   ].filter(Boolean).join("\n");
-  return { title, body, text: [title, body, r.fdUrl, r.tpUrl].filter(Boolean).join("\n") };
+  const text = [title,body,germanTime(at).stamp,r.fdUrl,r.tpUrl].filter(Boolean).join("\n");
+  return { title, body:body+"\n"+new Date(at).toISOString(), text };
 }
 
 export async function dispatch(event, keys, sendPush = webpush.sendNotification.bind(webpush), checkAccess = async () => new Set(), bots) {

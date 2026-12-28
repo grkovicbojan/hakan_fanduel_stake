@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { isDeepStrictEqual } from "node:util";
 import { pool } from "../../common/db/pool.js";
 import { logger } from "../../common/lib/logger.js";
 import { activeLines, ensureLineSchema, savedPages } from "../../common/lines/store.js";
@@ -13,7 +14,8 @@ const passed = date => date && +new Date(date) <= Date.now();
 const prices = r => [r.fdOdds, r.tpOdds, r.model?.fair];
 const valueInputs = r => [r.kind,r.fdOdds,r.tpOdds,r.alreadyFair,r.inputs];
 const lines = r => [r.fdLine, r.tpLine, r.reference];
-const differs = (a,b,select) => JSON.stringify(select(a)) !== JSON.stringify(select(b));
+// PostgreSQL JSONB can reorder object keys without changing the quote.
+const differs = (a,b,select) => !isDeepStrictEqual(select(a),select(b));
 
 // Use the exact FanDuel fixture first. The legacy importer substitutes NOW()
 // when no kickoff exists; never treat that timestamp as an actual start.

@@ -8,7 +8,7 @@ export function notificationPayload(form) {
   }
   const number = v => v==='' ? NaN : Number(v);
   const updates=updateRules({...raw,drop:number(raw.drop),rise:number(raw.rise),floor:number(raw.floor)});
-  if (!updates) throw Error('Enter non-negative limits, valid thresholds and a valid time zone.');
+  if (!updates) throw Error('Enter non-negative limits and valid thresholds.');
   const minimum=number(form.minimum), margin=number(form.margin);
   if (![minimum,margin].every(n=>Number.isFinite(n)&&n>=0)) throw Error('Check the minimum Value and margin.');
   return {updates,minimum,margin};
@@ -74,9 +74,7 @@ export function ValueRules({form,change}) {
       <label className="vr-number">Format<select aria-label="Format" value={settings.format} onChange={e=>patch({format:e.target.value})}>
         <option value="photo">Compact image</option><option value="text">HTML text · fastest</option>
       </select></label>
-      <label className="vr-number">Game time zone<select aria-label="Game time zone" value={settings.zone} onChange={e=>patch({zone:e.target.value})}>
-        {[...new Set([settings.zone,'Europe/Berlin','UTC',Intl.DateTimeFormat().resolvedOptions().timeZone,...(Intl.supportedValuesOf?.('timeZone') ?? [])])].map(z=><option key={z}>{z}</option>)}
-      </select></label>
+      <p>Alert and game times always use German time (CET / CEST).</p>
     </div>
   </section>;
 }

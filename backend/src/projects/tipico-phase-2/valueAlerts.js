@@ -1,5 +1,6 @@
 import { priceRow, defaults } from '../../../../shared/marketRules.mjs';
 import { updateDefaults, valueDecision } from '../../../../shared/valueNotifications.mjs';
+import { germanTime } from './telegramTime.js';
 
 // Reprice on the destination's margin. Last means a provider-accepted message,
 // not the previous observation or an attempted delivery.
@@ -19,14 +20,6 @@ export function valueAlertFor(event, group, last = null) {
 
 const esc = s => String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 const percent = v => (v>0?'+':'')+v.toFixed(2)+'%';
-const formats=new Map();
-function gameTime(start,zone) {
-  if (!start || !Number.isFinite(+new Date(start))) return 'Start time pending';
-  if (!formats.has(zone)) formats.set(zone,new Intl.DateTimeFormat('de-DE',{
-    timeZone:zone,day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'
-  }));
-  return formats.get(zone).format(new Date(start)).replace(', ', ' · ');
-}
 
 function eventButtons(row) {
   const buttons=[];
@@ -46,7 +39,7 @@ function eventButtons(row) {
   return buttons.length ? {inline_keyboard:[buttons]} : null;
 }
 
-export function valueMessage({row,at,last=null,rules=updateDefaults}) {
+export function valueMessage({row,at,last=null}) {
   const derived=!!row.model?.derived;
   const estimated=!!row.model && !derived;
   const source = derived ? 'Derived from ALT Over' : estimated ? 'Milestone estimate' : 'FanDuel '+row.kind.toUpperCase();
@@ -55,13 +48,15 @@ export function valueMessage({row,at,last=null,rules=updateDefaults}) {
   const fair=row.fair.toFixed(4), tipico=row.tpOdds.toFixed(2);
   const game=row.game.replace(' @ ',' – ');
   const player=row.player+' – '+selection+' Points';
-  const start=gameTime(row.start,rules.zone);
+  const alert=germanTime(at);
+  const start=germanTime(row.start,false)?.stamp ?? 'Pending';
   const fairLabel='Fair Odds'+(estimated?' (Estimated)':derived?' (Derived)':'');
   const subject=[row.player,selection,source,change ?? value].join(' · ');
   const text=[
     change ? '🔄 <b>VALUE UPDATE</b>\n<b>'+change+'</b>' : '🟢 <b>'+value+' VALUE</b>',
+    '🔔 Alert · '+alert.stamp,
     '🏀 <b>'+esc(game)+'</b>',
-    '🕒 '+start,
+    '🕒 Game start · '+start,
     '🎯 <b>'+esc(player)+'</b>',
     fairLabel+': <b>'+fair+'</b>',
     'Tipico Odds: <b>'+tipico+'</b>'
@@ -75,11 +70,11 @@ export function valueMessage({row,at,last=null,rules=updateDefaults}) {
       'FanDuel Milestone estimate · '+row.model.samples+' milestones · Not a posted price' :
       source+' '+selection+' @ '+row.fdOdds.toFixed(4),
     (estimated?'Estimated fair odds ':derived?'Derived fair odds ':'Adjusted odds ')+fair+' · Margin '+row.margin+'%',
-    'Observed '+new Date(at).toISOString(), 'Start '+start+' · '+rules.zone,
+    'Observed '+new Date(at).toISOString(), 'Alert '+alert.stamp, 'Start '+start,
     estimated && 'Milestones: '+row.inputs.milestones.map(([x,o])=>(x+0.5)+'+ @ '+o.toFixed(4)).join(' · '),
     row.model?.anchored && 'MAIN anchor '+line+' · Over '+over.toFixed(4)+' / Under '+under.toFixed(4)
   ].filter(Boolean).join('\n');
-  const card={value,change,game,player,start,fairLabel,fair,tipico,down:last!=null && row.value<last};
+  const card={value,change,game,player,alert,start,fairLabel,fair,tipico,down:last!=null && row.value<last};
   const caption = (change ? '🔄 <b>VALUE UPDATE</b> '+change : '🟢 <b>'+value+' VALUE</b>')+' · '+esc(player);
   return {text,subject,snapshot,card,caption,keyboard:eventButtons(row)};
 }
