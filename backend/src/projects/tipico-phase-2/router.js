@@ -5,6 +5,7 @@ import { pool } from "../../common/db/pool.js";
 import { activeLineSql } from "../../common/lines/store.js";
 import { mountProfiles, rosterPage } from "./profiles.js";
 import { evaluateHistory } from "./evaluate.js";
+import { mountExperiment } from "./experiment/router.js";
 import { recentActivity, playerHistory, marketHistory, archive, freshness } from "./history.js";
 import { mountPersonal, personal, personalize, favoriteRows } from "./personal.js";
 import { priceRow } from "../../../../shared/marketRules.mjs";
@@ -69,6 +70,7 @@ export function phase2Router(monitor, users, bots) {
   });
   mountPersonal(router, route, monitor);
   mountProfiles(router,route);
+  mountExperiment(router);
   if (bots) {
     router.get("/telegram",route(async(req,res)=>{
       res.json(await bots.subscriptions(req.admin ? null : req.account));

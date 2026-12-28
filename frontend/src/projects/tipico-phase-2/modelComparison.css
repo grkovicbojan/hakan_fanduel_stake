@@ -1,0 +1,59 @@
+.mc {padding:clamp(14px,2.2vw,30px);font-size:14px;line-height:1.5;min-width:0;color:#182945}
+.mc-kicker {font-size:11px;letter-spacing:.09em;color:#5740ac;font-weight:750}
+.mc .mc-heading h3 {margin:0}
+.mc .mc-kicker+h3 {font-size:23px;letter-spacing:-.04em}
+.mc-heading,.mc-counts,.mc-progress,.mc-pager {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 16px}
+.mc .mc-progress {padding:15px 18px;margin:15px 0;background:#eef4ff;border-radius:10px}
+.mc-progress strong {font-size:17px;color:#1946ac}
+.mc-progress progress {display:block;width:100%;height:7px;margin-top:7px;accent-color:#2257d4}
+.mc-method {background:#f6f8fc;border:1px solid #e5eaf2;border-radius:10px;padding:8px 14px;margin:12px 0}
+.mc details>summary {cursor:pointer;color:#20467c}
+.mc p {font-size:13px;color:#53647b;margin:7px 0 12px}
+.mc-controls {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr));gap:10px;margin:16px 0}
+.mc-controls label,.mc-heading label:has(select) {display:grid;gap:5px;font-size:12px;color:#475b78;font-weight:600;min-width:0}
+.mc .mc-controls :is(input,select),.mc .mc-heading select {width:100%;min-width:0;max-width:100%;height:38px}
+.mc .mc-notice {padding:9px 12px;border-left:3px solid #d99414;background:#fffaee;color:#794704;border-radius:4px;margin:15px 0}
+.mc-counts {justify-content:flex-start;font-size:13px;color:#52637a;margin:18px 0 10px}
+.mc-counts strong {color:#132442}
+.mc-cards {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.mc-model {--mc:#2255c9;border:1px solid #dfe6f0;border-top:3px solid var(--mc);border-radius:10px;padding:15px 17px}
+.mc-model.mc-m1 {--mc:#7551be}
+.mc-model.mc-m2 {--mc:#087d79}
+.mc-model h3 {margin:0;color:var(--mc)}
+.mc-model b {display:block;font-size:29px;letter-spacing:-.04em;margin-top:9px}
+.mc-model div {display:flex;justify-content:space-between;font-size:13px}
+.mc-track {height:6px;border-radius:6px;overflow:hidden;background:#edf0f6;margin:10px 0 14px}
+.mc-track i {background:var(--mc)}
+.mc-block {border-top:1px solid var(--line);margin-top:23px;padding-top:19px}
+.mc-table {max-height:360px;overflow:auto;margin:9px 0 12px;border:1px solid var(--line);border-radius:9px}
+.mc-table table {min-width:100%;width:100%;font-size:13px;white-space:nowrap;border-spacing:0}
+.mc-table :is(td,th) {padding:10px 13px;text-align:right;font-weight:500}
+.mc-table :is(td,th):first-child {text-align:left}
+.mc-table thead th {position:sticky;top:0;background:#f5f7fb;color:#51627e;font-size:12px;z-index:1}
+.mc-table tbody th {position:sticky;left:0;background:white;color:#233958}
+.mc-table .mc-best {color:#087653;background:#edf9f4;font-weight:700}
+.mc-sample {border-top:1px solid var(--line);margin:0;padding:6px 0;overflow-wrap:anywhere}
+.mc-sample summary {display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap}
+.mc-sample summary:before {content:"+";color:#2356cb;font-weight:650}
+.mc-sample[open] summary:before {content:"−"}
+.mc-sample summary span {color:#5b6b84;font-size:12px}
+.mc-sample summary span:nth-last-child(2) {margin-left:auto}
+.mc-sample[open] {padding-bottom:12px}
+.mc-pager {justify-content:flex-end;margin-top:14px}
+@media(max-width:760px) {
+  .mc-cards {grid-template-columns:1fr;gap:8px}
+  .mc-model {display:grid;grid-template-columns:1fr auto;align-items:center;padding:10px 12px;gap:3px 6px}
+  .mc-model b {grid-column:2;grid-row:1;margin:0;font-size:23px}
+  .mc-model small:last-of-type {grid-area:2/2;text-align:right}
+  .mc-model div {grid-column:1/-1}
+  .mc-track {margin:6px 0}
+  .mc-table :is(td,th) {padding:8px;font-size:12px}
+  .mc .mc-kicker+h3 {font-size:21px}
+  .mc-controls {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .mc-controls label:has(input[type=search]) {grid-column:1/-1;grid-row:1}
+  .mc-sample summary {display:grid;grid-template-columns:auto 1fr}
+  .mc-sample summary span {grid-column:2}
+  .mc-sample summary span:nth-last-child(2) {margin:0}
+  .mc .mc-heading button {font-size:12px}
+  .p2-tabs button.mc-tab {overflow-wrap:anywhere}
+}

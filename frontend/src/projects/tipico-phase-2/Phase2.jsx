@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { phase, phaseUrl } from "./api.js";
 import { MarketHistory } from "./MarketHistory.jsx";
 import { PlayerFinder } from "./PlayerFinder.jsx";
@@ -8,7 +8,8 @@ import { date, elapsed, odds, orderBy, precise, signed } from "./tools.js";
 import { Move, Health, Favorite, WatchRow, Accuracy, ForecastHistory } from "./MonitorPanels.jsx";
 import "./phase2.css";
 
-const tabs = { feed: "Comparisons", moves: "FanDuel moves", main: "All main lines", history: "History", favorite: "Favorites", watch: "Watchlist", hidden: "Hidden", media: "Evidence", accuracy: "Accuracy" };
+const ModelComparison = lazy(()=>import("./ModelComparison.jsx"));
+const tabs = { feed: "Comparisons", moves: "FanDuel moves", main: "All main lines", history: "History", favorite: "Favorites", watch: "Watchlist", hidden: "Hidden", media: "Evidence", accuracy: "Accuracy", models: "Model Comparison" };
 const filters = { all:"All comparisons", different:"Different lines", equal:"Identical lines", below:"Below minimum" };
 const sorts = { changedAt: "Last update", firstAt: "First detected", start: "Game start", lineDiff: "Line gap", oddsDiff: "Odds gap", ev: "Value %" };
 const params = new URLSearchParams(location.search);
@@ -214,7 +215,7 @@ export default function Phase2() {
   const allTabs = board.premium ? {...tabs,premium:"Premium"} : tabs;
   const lists = { feed: categories.all, main: rows.filter(r => r.kind === "main" && !r.hidden),
     hidden: [...hiddenPlayers,...rows.filter(r=>r.hidden)], moves:activityList, history: archive?.query===query ? archive.items : [], media: files, favorite:board.favorites, watch:board.watch,
-    premium:board.premium?.rows.filter(active) ?? [], accuracy:[] };
+    premium:board.premium?.rows.filter(active) ?? [], accuracy:[], models:[] };
   const items = view==="history" ? lists.history : (view==="feed" ? categories[filter] : lists[view]).filter(r => match(r.snapshot ?? r,query));
   const quotes = ["feed","main","hidden","premium"].includes(view);
   const total = view==="history" && archive?.query===query ? archive.total : items.length;
@@ -247,8 +248,8 @@ export default function Phase2() {
     </div>
     <div className="p2-tabs">{Object.entries(allTabs).map(([key,label]) =>
       <button key={key} aria-pressed={view === key} onClick={() => setView(key)}>{label}
-        {!["history","media","accuracy"].includes(key) && <span>{lists[key].length}</span>}</button>)}</div>
-    {hiddenPlayers.length>0 && view!=="hidden" && <div className="p2-restore" aria-label="Hidden players">
+        {!["history","media","accuracy","models"].includes(key) && <span>{lists[key].length}</span>}</button>)}</div>
+    {hiddenPlayers.length>0 && view!=="hidden" && view!=="models" && <div className="p2-restore" aria-label="Hidden players">
       {hiddenPlayers.map(p=><button key={p.key} onClick={()=>hidePlayer(p.playerKey,false)}>Show {p.player}</button>)}
     </div>}
     {view==="feed" && <div className="p2-filters">
@@ -256,7 +257,7 @@ export default function Phase2() {
     </div>}
     {view==="moves" && <div className="p2-filters">{Object.entries({all:"All activity",publication:"First seen",movement:"Line moves",fdodds:"Odds only"}).map(([key,title])=>
       <button key={key} aria-pressed={activity===key} onClick={()=>setActivity(key)}>{title}</button>)}</div>}
-    {view!=="accuracy" && <div className="p2-toolbar">
+    {view!=="accuracy" && view!=="models" && <div className="p2-toolbar">
       <input aria-label="Search player or game" placeholder="Search player or game" value={query} onChange={e => setQuery(e.target.value)}/>
       {quotes && <div className="p2-actions">
         <select aria-label="Sort results" value={field} onChange={e => {setField(e.target.value); setDirection(e.target.value === "start" ? 1 : -1);}}>
@@ -280,8 +281,11 @@ export default function Phase2() {
     {["favorite","watch"].includes(view) && <p>Enable the item and its notification category in Alerts &amp; rules or Telegram. Favorites track one exact Tipico line. A blank threshold alerts on any change.</p>}
     <div className="p2-list">
       {view==="accuracy" && <Accuracy/>}
+      {view==="models" && <Suspense fallback={<p className="p2-empty">Loading experiment…</p>}>
+        <ModelComparison admin={board.admin}/>
+      </Suspense>}
       {view==="history" && archiveBusy && <p role="status" className="p2-empty">Loading history…</p>}
-      {view!=="accuracy" && !(view==="history" && archiveBusy) && !items.length && <div className="p2-empty">{query ? "No matches for this search." : "No " + (allTabs[view] || view).toLowerCase() + " to show."}
+      {view!=="accuracy" && view!=="models" && !(view==="history" && archiveBusy) && !items.length && <div className="p2-empty">{query ? "No matches for this search." : "No " + (allTabs[view] || view).toLowerCase() + " to show."}
         {view === "feed" && !query && <p>Check All main lines for unpaired prices. FanDuel moves do not require Tipico.</p>}</div>}
       {view === "media" ? <Evidence board={board} files={items.slice(0,limit)}/> : items.slice(0,limit).map(r =>
         r.hiddenPlayer ? <div className="p2-line p2-item" key={r.key}><strong>{r.player}</strong>

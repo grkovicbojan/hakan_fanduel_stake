@@ -74,12 +74,14 @@ const playerId = (game,key) => JSON.stringify([game,key]);
 const quoteId = (game,key,market,side) => JSON.stringify([game,key,market,side]);
 
 function tipicoLookup(games, quotes) {
-  const matched=new Map(), history=new Map();
+  const matched=new Map(), history=new Map(), checks=new Map();
   const other=games.filter(g=>g.book==='tipico' && g.start);
   for (const fd of games.filter(g=>g.book==='fanduel' && g.start)) {
     const pairs=other.filter(tp=>tp.teams_key===fd.teams_key && Math.abs(+tp.start- +fd.start)<=3600000);
     if (pairs.length!==1) continue;
     const tp=pairs[0];
+    if (games.some(g=>g!==fd && g.book==='fanduel' && g.start && g.teams_key===tp.teams_key &&
+      Math.abs(+tp.start- +g.start)<=3600000)) continue;
     const names=new Map(Object.entries(fd.players)), visitors=new Map(Object.entries(tp.players));
     const aliases=matchPlayerKeys(names,visitors);
     for (const key of visitors.keys()) {
@@ -88,6 +90,13 @@ function tipicoLookup(games, quotes) {
     }
   }
   for (const q of quotes) {
+    // At a full MAIN commit even unchanged rows are refreshed; missing
+    // selections receive a withdrawal in the same transaction.
+    if (q.odds>1) {
+      if (!checks.has(q.game_id)) checks.set(q.game_id,[]);
+      const times=checks.get(q.game_id);
+      if (+times.at(-1)!==+q.at) times.push(q.at);
+    }
     const id=quoteId(q.game_id,q.player_key,q.market,q.side);
     if (!history.has(id)) history.set(id,[]);
     history.get(id).push(q);
@@ -99,19 +108,37 @@ function tipicoLookup(games, quotes) {
     // A whole Tipico side can move in one commit (gone + new). Use its
     // latest observation at or before the FD page, never a future quote.
     const last=rows.findLast(q=>q.at<=batch.at);
-    if (!last || batch.at-last.at>=600000) return null;
+    const checked=checks.get(pair.tp.game_id)?.findLast(at=>at<=batch.at);
+    if (!last || !checked || +checked<+last.at || batch.at-checked>=600000) return null;
     const live=rows.filter(q=>+q.at===+last.at && q.odds>1);
     if (new Set(live.map(q=>q.line)).size!==1) return null;
-    return live[0];
+    return {...live[0],checked};
   };
 }
 
 // Select by input availability, never by actual odds, error or profit.
 // A line means fixture + player + market + threshold + direction.
-export function selectSamples(games,batches,quotes) {
+function rank(milestones, target, tp, proxyTip) {
+  const below=milestones.filter(([x])=>x<target).length;
+  const full=below>=2 && milestones.length-below>=2;
+  return (full?8:milestones.length>=3?4:0)+(tp?2:0)+(proxyTip?1:0);
+}
+
+const selectionId = s=>JSON.stringify([s.gameId,s.playerKey,s.market,s.target,s.side]);
+
+export function selectSamples(games,batches,quotes,previous=[]) {
   const match=tipicoLookup(games,quotes);
   const fixturesById=new Map(games.filter(g=>g.book==='fanduel' && g.cutoff).map(g=>[g.game_id,g]));
   const selected=new Map();
+  // The last-page table is mutable. Keep previously captured snapshots on
+  // subsequent runs, but honor corrections to fixture cutoffs.
+  for (const old of previous) {
+    const game=fixturesById.get(old.gameId);
+    const at=new Date(old.at);
+    if (!game || !(at<game.cutoff)) continue;
+    const priority=rank(old.milestones,old.target,old.tp,old.proxyTip);
+    selected.set(selectionId(old),{...old,at,rank:priority});
+  }
   for (const batch of batches) {
     const g=fixturesById.get(batch.game_id);
     if (!g || batch.at>=g.cutoff || !batch.alts || !(batch.over_price>1 && batch.under_price>1)) continue;
@@ -123,16 +150,15 @@ export function selectSamples(games,batches,quotes) {
           target===batch.line || milestones.some(([x])=>x===target)) continue;
       const id=JSON.stringify([g.game_id,batch.player_key,batch.market,target,side]);
       const same=q=>q && q.line===target && comparableMains(batch.line,target)
-        ? {odds:q.odds,at:q.at,game:q.game_id} : null;
+        ? {odds:q.odds,at:q.checked,priceAt:q.at,game:q.game_id} : null;
       const tp=same(tip[side]);
-      const neighbors=milestones.filter(([x])=>x<target).length;
-      const full=neighbors>=2 && milestones.length-neighbors>=2;
-      const rank=(full?8:milestones.length>=3?4:0)+(tp?2:0)+(side==='over' && same(tip.under)?1:0);
+      const proxyTip=side==='over'?same(tip.under):null;
+      const priority=rank(milestones,target,tp,proxyTip);
       const prior=selected.get(id);
-      if (prior && (prior.rank>rank || (prior.rank===rank && prior.at<=batch.at))) continue;
-      selected.set(id,{rank,at:batch.at,gameId:g.game_id,game:g.game_name,playerKey:batch.player_key,
+      if (prior && (prior.rank>priority || (prior.rank===priority && prior.at<=batch.at))) continue;
+      selected.set(id,{rank:priority,at:batch.at,gameId:g.game_id,game:g.game_name,playerKey:batch.player_key,
         player:g.players[batch.player_key] ?? batch.player_key,market:batch.market,side,target,main,milestones,
-        alt:odds,tp,proxyTip:side==='over'?same(tip.under):null});
+        alt:odds,tp,proxyTip});
     }
   }
   return [...selected.values()].map(({rank,...s})=>{
@@ -142,11 +168,12 @@ export function selectSamples(games,batches,quotes) {
     || a.target-b.target || a.side.localeCompare(b.side));
 }
 
-export async function collectSamples(client) {
+export async function collectSamples(client,previous=[]) {
   const read=async sql=>(await client.query(sql)).rows;
   const games=await read(fixtures);
   const quotes=await read(tipico);
   const batches=await read(snapshots);
-  batches.push(...await read(latest));
-  return selectSamples(games,batches,quotes);
+  for (const row of await read(latest)) batches.push(row);
+  const [start]=await read("SELECT min(first_seen_at) AS first FROM line_odds WHERE book='fanduel' AND source='milestone' AND market='points'");
+  return selectSamples(games,batches.filter(b=>start.first && b.at>=start.first),quotes,previous);
 }
