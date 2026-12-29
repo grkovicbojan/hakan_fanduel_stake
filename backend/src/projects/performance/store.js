@@ -9,6 +9,11 @@ export const schema=`
 CREATE TABLE IF NOT EXISTS paper_study (
   id boolean PRIMARY KEY CHECK(id), settings jsonb NOT NULL, total integer NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS paper_replays (
+  tp_game text PRIMARY KEY, fd_game text NOT NULL UNIQUE, event_id text NOT NULL UNIQUE,
+  game text NOT NULL, cutoff timestamptz NOT NULL, imported_at timestamptz NOT NULL DEFAULT now(),
+  settings jsonb NOT NULL, decisions jsonb NOT NULL
+);
 CREATE TABLE IF NOT EXISTS paper_bets (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   fd_game text NOT NULL, player_key text NOT NULL, entry jsonb NOT NULL,

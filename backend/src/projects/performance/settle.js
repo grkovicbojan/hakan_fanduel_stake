@@ -45,6 +45,7 @@ export async function resolveGame(bets,match,summary) {
       if (!final) continue;
       const grade=cancelled?{status:'void',reason:'Cancelled'}:playerResult(summary,bet.entry);
       if (!grade) {
+        if (bet.result?.evidence) continue;
         await db.query("UPDATE paper_bets SET checked_at=now(),note='Unverified player or missing statistics' WHERE id=$1",[bet.id]);
         continue;
       }
@@ -63,7 +64,8 @@ export async function settleDue(fetchData=readScore) {
   const {rows}=await pool.query(`WITH due AS (
     SELECT fd_game FROM paper_bets WHERE closed_at<=now() AND
       ((status='pending' AND (checked_at IS NULL OR checked_at<now()-interval '10 minutes')) OR
-       (settled_at>now()-interval '48 hours' AND checked_at<now()-interval '4 hours'))
+       (settled_at>now()-interval '48 hours' AND checked_at<now()-interval '4 hours'
+         AND (entry->>'origin' IS DISTINCT FROM 'history' OR closed_at>now()-interval '48 hours')))
     GROUP BY fd_game ORDER BY min(checked_at) NULLS FIRST LIMIT 8
   ) SELECT b.* FROM paper_bets b JOIN due USING(fd_game) WHERE closed_at IS NOT NULL`);
   const boards=new Map();

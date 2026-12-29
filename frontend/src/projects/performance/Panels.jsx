@@ -94,15 +94,17 @@ function EntryHistory({id,refresh}) {
   const {bet:b,ticks}=data;
   const r=b.entry,close=b.closing?.posted,calc=b.closing?.calculated;
   return <div className="pt-detail">
-    <p>Recorded {when(b.recorded_at)} UTC · {b.manual?'Manual':'Automatic'} · Stake 1 unit · Margin {r.margin}% · {sources[r.source]} · Raw FD {price(r.raw)}</p>
+    <p>Recorded {when(b.recorded_at)} UTC · {r.origin==='history'?'Historical replay':b.manual?'Manual':'Automatic'} · Stake 1 unit · Margin {r.margin}% · {sources[r.source]} · Raw FD {price(r.raw)}</p>
+    {r.origin==='history'&&<p>Simulated entry from archived prices. Trigger {atMillis(r.triggeredAt)} · Tipico {atMillis(r.tpAt)} · FanDuel {atMillis(r.observed)} UTC.</p>}
     <p>Original {pct(r.value)} · Low {pct(b.low)} · High {pct(b.high)} · Scheduled {when(b.starts)} UTC</p>
     {b.closed_at && <><p>Cutoff {when(b.closed_at)} · {b.closing.basis}. {close?
       'Last posted '+sources[close.source]+' · Fair '+price(close.fair)+' · '+close.age+' s before cutoff at '+when(close.observed)+(close.stale?' · Stale price':''):
       'No matching posted closing price. Excluded from mean CLV.'}</p>
       {calc&&<p>Last calculated indication · {sources[calc.source]} · {pct(calc.value)} at {when(calc.observed)}. Not counted as posted CLV.</p>}</>}
     {b.note&&<p>{b.note}</p>}
+    {b.result?.evidence&&<a href={b.result.evidence} target="_blank" rel="noreferrer">Reviewed inactive listing ↗</a>}
     {b.result&&<p>{b.result.provider} · {b.result.reason} · {b.result.name} {b.result.actual!=null&&
-      <>· {b.result.actual} total ({b.result.points} PTS / {b.result.rebounds} REB / {b.result.assists} AST)</>} · Settled {when(b.settled_at)} UTC</p>}
+      <>· {b.result.actual} total ({b.result.points} PTS / {b.result.rebounds} REB / {b.result.assists} AST)</>} · {r.origin==='history'?'Graded on import':'Settled'} {when(b.settled_at)} UTC</p>}
     <div className="pt-scroll"><table>
       <thead><tr><th>Observation · UTC</th><th>Value</th><th>Fair FD</th><th>Source</th><th>FD MAIN</th><th>Tipico MAIN</th><th>Live Tipico</th></tr></thead>
       <tbody>{ticks.map(({at,quote:q},i)=><tr key={i}><th>{atMillis(at)}</th><td>{pct(q.value)}</td><td>{price(q.fair)}</td>
@@ -125,7 +127,8 @@ export function Ledger({data,page,onPage,refresh,title}) {
     {data.bets.map(b=>{
       const r=b.entry,c=b.closing?.posted;
       return <details key={b.id} className="pt-bet" onToggle={e=>toggle(b.id,e.currentTarget.open)}><summary className="pt-entry">
-        <div><strong>{r.player} · {directions[r.side]} {r.line}</strong><small>{r.game}</small><small>{marketNames[r.market]} · {when(b.recorded_at)}</small></div>
+        <div><strong>{r.player} · {directions[r.side]} {r.line}</strong><small>{r.game}</small><small>{marketNames[r.market]} · {when(b.recorded_at)}</small>
+          <small>{r.origin==='history'?'Historical replay':b.manual?'Manual':'Live · Automatic'}</small></div>
         <div>Tipico {price(r.tpOdds)}<small>Fair FD {price(r.fair)} · {sources[r.source]}</small><small>Original {pct(r.value)}</small></div>
         <div>{b.closed_at?'CLV ':'Current '}{b.closed_at?(c?pct(c.value):'Unavailable'):pct(b.current_quote.value)}
           <small>{b.closed_at?(c?.stale?'Stale · ':'')+b.closing.basis:sources[b.current_quote.source]??'No current price'}</small>
@@ -168,4 +171,54 @@ export function Settings({data,save}) {
     <button className="primary" disabled={busy}>Save settings</button> <button type="button" onClick={()=>patch(defaultsForStudy)}>Load defaults</button>
     <p role="status">{note}</p>
   </form>;
+}
+
+const reasons={recorded:'Recorded',below:'Outside rules',noPrice:'No comparable price',
+  unmatched:'Player not matched',unstable:'Not confirmed for one second'};
+
+function ReplayPlayers({games}) {
+  const [query,setQuery]=useState(''),[reason,choose]=useState('');
+  const items=games.flatMap(g=>g.roster.filter(p=>(!reason||p.reason===reason) &&
+    (p.player+' '+g.game).toLowerCase().includes(query.trim().toLowerCase())).map(p=>({...p,game:g.game,cutoff:g.cutoff})));
+  return <details>
+    <summary>Player decisions · {count(items.length)}</summary>
+    <div className="pt-filters">
+      <label>Search replay players<input type="search" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+      <label>Decision<select value={reason} onChange={e=>choose(e.target.value)}><option value="">All decisions</option>
+        {Object.entries(reasons).map(([k,t])=><option key={k} value={k}>{t}</option>)}
+      </select></label>
+    </div>
+    <div className="pt-scroll"><table><thead><tr><th>Player</th><th>Decision</th><th>Game</th><th>Tip-off UTC</th></tr></thead>
+      <tbody>{items.map((p,i)=><tr key={i}><th>{p.player}</th><td>{reasons[p.reason]}</td><td>{p.game}</td><td>{when(p.cutoff)}</td></tr>)}</tbody>
+    </table></div>
+  </details>;
+}
+
+export function ReplaySummary({data,mode,onMode}) {
+  const replay=data.archive??[];
+  const sum=key=>replay.reduce((n,r)=>n+r[key],0);
+  const entries=sum('recorded');
+  const live=data.total-entries;
+  const choices=[['','All entries'],['live','Live study only'],['history','Historical replay only'],['auto','Automatic only (live)'],['manual','Manual only']];
+  return <section className="pt-panel pt-replay">
+    <div className="pt-row">
+      <div><h3>{choices.find(([k])=>k===mode)?.[1]}</h3>
+        <small>Study totals · {count(live)} live / manual · {count(entries)} reconstructed</small></div>
+      <label>Recorded by <select value={mode} onChange={e=>onMode(e.target.value)}>
+        {choices.map(([k,t])=><option key={k} value={k}>{t}</option>)}
+      </select></label>
+    </div>
+    {replay.length>0&&<details>
+      <summary>Replay audit · {count(sum('players'))} player-games reviewed → {count(entries)} entries</summary>
+      <p>All {replay.length} past games, before report filters. Archived changes are not continuous snapshots. Only prices observed before tip-off count. Each player can enter once per game after one second at a qualifying price. Unrecorded changes cannot be recovered.</p>
+      <p>Not recorded: {sum('below')} outside the rules · {sum('missing')} without comparable prices · {sum('unmatched')} unmatched · {sum('unstable')} not confirmed in time.</p>
+      <ReplayPlayers games={replay}/>
+      <div className="pt-scroll"><table>
+        <thead><tr><th>Game</th><th>Tip-off UTC</th><th>Players</th><th>Recorded</th><th>Outside rules</th><th>No price</th><th>Unmatched</th><th>Not confirmed</th><th>Minimum</th><th>Margin</th></tr></thead>
+        <tbody>{replay.map(g=><tr key={g.game+g.cutoff}><th>{g.game}</th><td>{when(g.cutoff)}</td>
+          <td>{g.players}</td><td>{g.recorded}</td><td>{g.below}</td><td>{g.missing}</td><td>{g.unmatched}</td>
+          <td>{g.unstable}</td><td>{g.minimum}%</td><td>{g.margin}%</td></tr>)}</tbody>
+      </table></div>
+    </details>}
+  </section>;
 }

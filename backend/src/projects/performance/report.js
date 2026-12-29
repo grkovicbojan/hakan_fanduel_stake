@@ -28,7 +28,11 @@ export async function report(q) {
     }
   }
   if(q.status) add('status =',q.status);
-  if(q.mode) add('manual =',q.mode==='manual');
+  if(q.mode) {
+    if (!['manual','auto','history','live'].includes(q.mode)) throw new UserError('Unknown recording mode.');
+    filters.push(q.mode==='history'?"entry->>'origin'='history'":"entry->>'origin' IS DISTINCT FROM 'history'");
+    if (q.mode==='manual' || q.mode==='auto') add('manual =',q.mode==='manual');
+  }
   if(q.clv==='available') filters.push("closing->'posted'->>'value' IS NOT NULL");
   if(q.clv==='missing') filters.push("closed_at IS NOT NULL AND closing->'posted'->>'value' IS NULL");
   if(q.search) {
@@ -43,7 +47,8 @@ export async function report(q) {
   const base=`WITH sample AS (SELECT *, (entry->>'tpOdds')::float8 AS odds,
     (entry->>'value')::float8 AS val,(closing->'posted'->>'value')::float8 AS clv
     FROM paper_bets WHERE ${filters.join(' AND ')}), priced AS (
-    SELECT *,width_bucket(round(val::numeric,10)::float8,$1::float8[]) AS vb,width_bucket(odds,$2::float8[]) AS ob,
+    SELECT *,CASE WHEN entry->>'origin'='history' THEN closed_at ELSE settled_at END AS chart_at,
+    width_bucket(round(val::numeric,10)::float8,$1::float8[]) AS vb,width_bucket(odds,$2::float8[]) AS ob,
     CASE status WHEN 'won' THEN odds WHEN 'void' THEN 1 WHEN 'lost' THEN 0 END AS payout,
     CASE status WHEN 'won' THEN odds-1 WHEN 'void' THEN 0 WHEN 'lost' THEN -1 END AS profit FROM sample
     ), filtered AS (SELECT * FROM priced WHERE true`;
@@ -58,14 +63,23 @@ export async function report(q) {
   try{
     await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     const {rows:stats}=await db.query(sql+`SELECT vb,ob,${numbers} FROM filtered GROUP BY GROUPING SETS((),(vb),(ob))`,values);
-    const {rows:dates}=await db.query(sql+`SELECT (settled_at at time zone 'UTC')::date::text AS day,
-      sum(sum(profit)) OVER(ORDER BY (settled_at at time zone 'UTC')::date::text)::float8 profit
+    const {rows:dates}=await db.query(sql+`SELECT (chart_at at time zone 'UTC')::date::text AS day,
+      sum(sum(profit)) OVER(ORDER BY (chart_at at time zone 'UTC')::date::text)::float8 profit
       FROM filtered WHERE settled_at IS NOT NULL GROUP BY 1 ORDER BY 1`,values);
     const {rows:bets}=await db.query(sql+`SELECT id,entry,recorded_at,manual,status,current_quote,low,high,starts,
       closed_at,closing,settled_at,result,note,profit FROM filtered ORDER BY recorded_at DESC,id DESC
       LIMIT 30 OFFSET ${page*30}`,values);
     const groups=(key,cuts)=>ranges(cuts,key==='vb'?'%':'').map((label,i)=>({label,...totals(stats.find(r=>r[key]===i))}));
-    return {...config,overall:totals(stats.find(r=>r.vb===null && r.ob===null)),byValue:groups('vb',values[0]),
+    const {rows:archive}=await db.query(`SELECT game,cutoff,settings->>'margin' AS margin,settings->>'minimum' AS minimum,
+      jsonb_agg(d.item ORDER BY d.item->>'player') AS roster,
+      count(*)::int AS players,count(*) FILTER(WHERE item->>'reason'='recorded')::int AS recorded,
+      count(*) FILTER(WHERE item->>'reason'='unmatched')::int AS unmatched,
+      count(*) FILTER(WHERE item->>'reason'='noPrice')::int AS missing,
+      count(*) FILTER(WHERE item->>'reason'='below')::int AS below,
+      count(*) FILTER(WHERE item->>'reason'='unstable')::int AS unstable
+      FROM paper_replays CROSS JOIN LATERAL jsonb_each(decisions) AS d(player,item)
+      GROUP BY tp_game ORDER BY cutoff DESC,tp_game`);
+    return {...config,archive,overall:totals(stats.find(r=>r.vb===null && r.ob===null)),byValue:groups('vb',values[0]),
       byOdds:groups('ob',values[1]),dates,bets,page};
   }finally{await db.query('ROLLBACK');db.release();}
 }
