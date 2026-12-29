@@ -1,10 +1,11 @@
-import { BETBURGER, SPORTSBOOK, PHASE1, PHASE2 } from '../../../shared/projects.mjs';
+import { BETBURGER, SPORTSBOOK, PHASE1, PHASE2, TRACKER } from '../../../shared/projects.mjs';
 import { Icon } from './Workspace.jsx';
 
 const details = {
   [BETBURGER]: ['API monitoring', 'Track live opportunities, API delivery and polling performance. Review reports and spot checks.'],
   [SPORTSBOOK]: ['Odds monitoring', 'Compare FanDuel and Stake prices, check sportsbook coverage and review alerts.'],
   [PHASE1]: ['Main lines', 'Find different NBA player points lines. See the relevant side and both posted prices.'],
+  [TRACKER]: ['Paper betting', 'Follow simulated entries through tip-off and settlement. Compare closing value, profit and ROI.'],
   [PHASE2]: ['Line movements', 'Track FanDuel moves, compare alternative lines and review estimated value and alerts.'],
 };
 

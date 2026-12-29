@@ -92,3 +92,35 @@ test("collector observer reports rapid main reversals, duplicate suppression and
   assert.equal(reports.at(-1).html,'<span data-phase2-live="true"></span>');
   assert.equal(disconnected,true);
 });
+
+test('Additional research rotates one inactive tab, serializes games and leaves a user-selected tab alone',async()=>{
+  const bg=readFileSync(new URL('../../extensions/fanduel/background.js',import.meta.url),'utf8');
+  const first='https://sportsbook.fanduel.com/basketball/nba/team-@-home-123';
+  const other=first.replace('123','456');
+  const tabs=new Map(),submitted=[],urls=[];
+  let userSelected=false;
+  const context={URL,console,state:{running:true,globalUrlData:{urls:[first,other]}},
+    sleep:async()=>{},waitForTabComplete:async()=>{},countTargetsInTab:async()=>1,
+    chrome:{tabs:{
+      create:async({url,active})=>{
+        assert.equal(active,false);assert.equal(tabs.size,0);
+        const id=urls.push(url);tabs.set(id,{url,active:userSelected});return {id};
+      },
+      get:async id=>tabs.get(id),remove:async id=>tabs.delete(id)
+    }},
+    extractHtmlFromTab:async(id,main,opts)=>{
+      assert.equal(main,false);assert.equal(opts.research,true);
+      return {html:'<ul data-research-market="true"></ul>'};
+    },
+    postScrape:async(type,url,html,quick)=>submitted.push([url,quick])
+  };
+  vm.runInNewContext(bg.slice(bg.indexOf('const researchReads'),bg.indexOf('const posts =')),context);
+  await Promise.all([context.readSupplement(first),context.readSupplement(other)]);
+  for(let i=0;i<3;i++)await context.readSupplement(first);
+  assert.deepEqual(submitted,[[first,true],[other,true],[first,true],[first,true]]);
+  assert.deepEqual(urls.map(s=>new URL(s).searchParams.get('tab')),['player-rebounds','player-rebounds','player-assists','player-combos']);
+  userSelected=true;
+  await context.readSupplement(other);
+  assert.equal(tabs.size,1);
+  assert.equal(submitted.length,4);
+});

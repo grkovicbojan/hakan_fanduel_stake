@@ -174,7 +174,9 @@ details:not(.menu) > summary { cursor: pointer; font-weight: 600; padding: 6px 0
 [data-project="betburger"] {--ink:#11735f;--wash:#e3f7f1}
 [data-project="fanduel-sportsbook"] {--ink:#2158cc;--wash:#eaf2ff}
 [data-project="fanduel-tipico"] {--ink:#7547c7;--wash:#f2ecff}
-[data-project="fanduel-tipico-phase-2"] {--ink:#aa5216;--wash:#fff1e2}
+[data-project="nba-performance"] {--ink:#075c7d;--wash:#e2f7fc}
+.project-choices label:has(:disabled) {cursor:not-allowed;opacity:.65}
+[data-project="phase2-advanced-analysis"],[data-project="fanduel-tipico-phase-2"] {--ink:#aa5216;--wash:#fff1e2}
 .project-card,.project-empty {border:1px solid #dbe2ee;border-radius:17px;background:#fff;box-shadow:0 2px 4px #192a5005;
   display:block;padding:26px 28px;transition:box-shadow .18s,border-color .18s}
 .project-card:hover,.project-card:focus-visible {border-color:var(--ink);text-decoration:none;box-shadow:0 7px 20px #2438590b}

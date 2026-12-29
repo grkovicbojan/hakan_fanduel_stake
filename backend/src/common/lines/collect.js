@@ -2,6 +2,7 @@
 import crypto from "node:crypto";
 import express from "express";
 import { env } from "../config/env.js";
+import { researchProps } from "./researchMarkets.js";
 import { parseFanduelProps } from "./fanduelProps.js";
 import { fanduelNbaGame, teamsKey } from "./normalize.js";
 import { pool } from "../db/pool.js";
@@ -27,13 +28,19 @@ export function ingestFanduelScrape(url, html, checkedAt = null, quick = false) 
   const live = /data-phase2-live="true"/.test(html);
   const at = checkedAt ?? new Date();
   if (live) return checkGame(REFERENCE,game.gameId,html,at).then(() => ({skipped:"Live game"}));
+  const extra=researchProps(html);
+  if (html.includes('data-research-market="true"')) {
+    if (!extra.rows.length) return null;
+    return (checkedAt?Promise.resolve(true):checkGame(REFERENCE,game.gameId,html,at)).then(ok=>ok?
+      ingestPage({book:REFERENCE,...game,pageUrl:url,at,quick:true,...extra}):{skipped:'Game closed'});
+  }
   let parsed = parseFanduelProps(html);
   // A closed alt section must not suppress a complete main market.
   if (parsed.incomplete) {
     parsed = parseFanduelProps(html, { skipClosedExtras: true });
     if (parsed.incomplete || !parsed.sections.includes("main")) return null;
   }
-  const { sections, rows } = parsed;
+  const sections=[...parsed.sections,...extra.sections],rows=[...parsed.rows,...extra.rows];
   const guard = checkedAt ? Promise.resolve(true) : checkGame(REFERENCE,game.gameId,html,at);
   return guard.then(async allowed => {
     if (!allowed) return { skipped:"Game closed" };
@@ -91,7 +98,7 @@ export function createTipicoCollector() {
         }
         const known = await getGame("tipico", gameId);
         if (!known && parsed.teams.length !== 2) return res.status(409).json({ message: "Unknown game: send the NBA list page first." });
-        if (!players && scan) {
+        if (!players && scan && !parsed.rows.some(r=>r.source==='main' && r.market!=='points')) {
           const state = html.includes('data-testid="odds-row"') ? "unparsed" : "empty";
           await recordScan("tipico",gameId,state,at,scan);
           return res.json({rows:0,players:0,skipped:"No complete player points prices",state});
@@ -104,7 +111,7 @@ export function createTipicoCollector() {
           pageUrl: url,
           startTime: known?.start_time ?? null,
           at,
-          confirmShrink: Boolean(scan),
+          confirmShrink: Boolean(scan && players),
           sections: parsed.sections,
           rows: parsed.rows
         });

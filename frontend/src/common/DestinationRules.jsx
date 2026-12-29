@@ -19,7 +19,7 @@ export function DestinationRules({form,change}) {
   }
   return <>
     <h3>Projects and events</h3>
-    {projects.map(p=><div className="destination-project" key={p.id}>
+    {projects.filter(p=>catalog[p.id]).map(p=><div className="destination-project" key={p.id}>
       <label><input type="checkbox" checked={form.projects.includes(p.id)} onChange={()=>choose(p.id)}/> {p.label}</label>
       {form.projects.includes(p.id) && <div className="bot-options">
         {Object.entries(catalog[p.id]).map(([key,title])=><label key={key}>

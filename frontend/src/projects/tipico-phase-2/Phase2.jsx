@@ -6,6 +6,8 @@ import { american, playerUrl, tipicoUrl } from "./fanduel.js";
 import { Capture, Evidence, Settings, Share } from "./Settings.jsx";
 import { date, elapsed, odds, orderBy, precise, signed } from "./tools.js";
 import { Move, Health, Favorite, WatchRow, Accuracy, ForecastHistory } from "./MonitorPanels.jsx";
+import {TRACKER,RESEARCH,canAccess} from "../../../../shared/projects.mjs";
+import {TrackButton} from "../performance/TrackButton.jsx";
 import "./phase2.css";
 
 const ModelComparison = lazy(()=>import("./ModelComparison.jsx"));
@@ -25,7 +27,7 @@ function Quote({ label, line, price, href, red, source, side }) {
   </div>;
 }
 
-function Card({ row: r, board, now, hide, hidePlayer, open, toggle, star }) {
+function Card({ row: r, board, canTrack, now, hide, hidePlayer, open, toggle, star }) {
   const updated = r.valueAt ?? r.changedAt;
   const recent = now - Date.parse(updated) < 300000;
   const badge = updated === r.firstAt ? "New" : "Updated";
@@ -64,6 +66,7 @@ function Card({ row: r, board, now, hide, hidePlayer, open, toggle, star }) {
       <small>Available · {elapsed(r.availableAt, now)}{r.oddsDiff != null && " · Odds Δ " + signed(r.oddsDiff,4)}</small>
     </div>
     <div className="p2-actions">
+      {canTrack && r.bet && !r.superseded && r.fair && (r.equal || r.estimate) && <TrackButton key={r.bet} comparison={r}/>}
       {r.fdGame && <button aria-pressed={watching} onClick={()=>toggle(r)}>{watching?"Watching":"Watch"}</button>}
       {r.bet && !r.model && !r.superseded && <button aria-pressed={favorite} onClick={()=>star(r)}>{favorite?"★ Saved":"☆ Favorite"}</button>}
       <button onClick={()=>hidePlayer(r.playerKey,true)} title="Hide this player across lines and games until you show them again">Hide player</button>
@@ -113,7 +116,7 @@ function Details({ row, board, close, uploaded, now }) {
   </dialog>;
 }
 
-export default function Phase2() {
+export default function Phase2({allowed,me}) {
   const [board,setBoard] = useState(null);
   const [view,setView] = useState(Object.hasOwn(tabs,params.get("view")) ? params.get("view") : "feed");
   const [filter,setFilter]=useState("all");
@@ -282,7 +285,7 @@ export default function Phase2() {
     <div className="p2-list">
       {view==="accuracy" && <Accuracy/>}
       {view==="models" && <Suspense fallback={<p className="p2-empty">Loading experiment…</p>}>
-        <ModelComparison admin={board.admin}/>
+        <ModelComparison key={String(canAccess(me,RESEARCH))} admin={board.admin} account={me.name} extended={canAccess(me,RESEARCH)}/>
       </Suspense>}
       {view==="history" && archiveBusy && <p role="status" className="p2-empty">Loading history…</p>}
       {view!=="accuracy" && view!=="models" && !(view==="history" && archiveBusy) && !items.length && <div className="p2-empty">{query ? "No matches for this search." : "No " + (allTabs[view] || view).toLowerCase() + " to show."}
@@ -292,7 +295,7 @@ export default function Phase2() {
           <button onClick={()=>hidePlayer(r.playerKey,false)}>Show player</button></div> :
         view==="watch" ? <WatchRow key={r.player_key} item={r} players={board.players} open={openWatch} mutate={mutate} now={now}/> :
         view==="favorite" ? <Favorite key={r.bet} item={r} mutate={mutate} now={now} open={setDetail}/> :
-        quotes ? <Card key={r.key} row={r} toggle={toggle} star={star} board={board} now={now} hide={hide} hidePlayer={hidePlayer} open={setDetail}/> :
+        quotes ? <Card canTrack={allowed.some(p=>p.id===TRACKER)} key={r.key} row={r} toggle={toggle} star={star} board={board} now={now} hide={hide} hidePlayer={hidePlayer} open={setDetail}/> :
         <Move key={r.key} m={r} now={now} open={setDetail} current={view==="history"} toggle={toggle} watch={board.watch.some(w=>w.player_key===r.playerKey)}/>)}
     </div>
     {total > limit && <button className="p2-more" disabled={view==="history" && archiveBusy} onClick={() => setLimit(limit+40)}>Show more · {total-limit} left</button>}

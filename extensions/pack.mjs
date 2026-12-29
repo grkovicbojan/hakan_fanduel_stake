@@ -19,7 +19,7 @@ const EXTENSIONS = [
     zip: "fanduel-sportsbook-extension.zip",
     title: "FanDuel Sportsbook extension",
     subProject: "Sportsbook and both Tipico phases",
-    note: "Reads FanDuel's NBA pages. Used by both Sportsbook and Tipico pages (the FanDuel side). Stake needs no extension: the server reads Stake's API.",
+    note: "Reads NBA pages and rotates one inactive tab for Rebounds, Assists and PRA. Used by both Sportsbook and Tipico pages (the FanDuel side). Stake needs no extension: the server reads Stake's API.",
     keys: { CONTROL_KEY: "EXTENSION_CONTROL_KEY" }
   },
   {
@@ -28,7 +28,7 @@ const EXTENSIONS = [
     zip: "tipico-extension.zip",
     title: "Tipico extension",
     subProject: "Tipico · Phase 1 and Phase 2",
-    note: "Reads Tipico's NBA pages and sends player points, Double-Double and Triple-Double prices. Run it on a computer in Germany or Austria.",
+    note: "Reads Tipico's NBA pages and sends available full-game player markets, including points, rebounds, assists and PRA. Run it on a computer in Germany or Austria.",
     keys: { COLLECTOR_KEY: "TIPICO_COLLECTOR_KEY", CONTROL_KEY: "EXTENSION_CONTROL_KEY" }
   }
 ];

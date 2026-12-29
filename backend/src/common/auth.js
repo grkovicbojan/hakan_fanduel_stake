@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { BETBURGER, SPORTSBOOK, PHASE1, PHASE2, canAccess, pagePath, projects, sportsbookSettings } from '../../../shared/projects.mjs';
+import { BETBURGER, SPORTSBOOK, PHASE1, PHASE2, TRACKER, canAccess, pagePath, projects, sportsbookSettings } from '../../../shared/projects.mjs';
 import { ALL_PAGES } from './users.js';
 
 const digest = s => crypto.createHash('sha256').update(String(s)).digest();
@@ -26,6 +26,7 @@ export function pageOf(rawPath) {
   const path = pagePath(rawPath);
   if (path === '/login' || path === '/' || path === '/index.html' || path === '/api/me' || within(path, '/assets')) return 'any';
   if (within(path, '/admin') || within(path, '/api/admin') || path === sportsbookSettings) return 'admin';
+  if (within(path, '/api/performance')) return TRACKER;
   if (within(path, '/api')) return BETBURGER;
   if (within(path, '/fanduel-api/ext') || within(path, '/fanduel-api/setting') ||
       within(path, '/fanduel/extension-pack') || within(path, '/fanduel/extension') ||

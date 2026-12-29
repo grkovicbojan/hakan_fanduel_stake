@@ -639,6 +639,7 @@ async function extractHtmlFromTab(tabId, isMain = false, opts = {}) {
   const message = {
     type: "GET_PAGE_HTML",
     isMain: isMain,
+    research: opts.research===true,
     skipTargetClicks: opts.skipTargetClicks === true
   };
   let lastError;
@@ -762,6 +763,60 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   if (!state.running) return;
   void schedulerTick();
 });
+
+// One short-lived, inactive tab across all events. Never navigate the
+// collector's points tab or replace the Sportsbook project's full snapshot.
+const researchReads=new Map();
+const researchWaiting=new Set();
+let researchBusy=false;
+async function readSupplement(sub) {
+  if (!state.running || !sub.startsWith("https://sportsbook.fanduel.com/basketball/nba/")) return;
+  if (researchBusy) { researchWaiting.add(sub);return; }
+  researchBusy=true;
+  try {
+    researchWaiting.add(sub);
+    while(state.running && researchWaiting.size) {
+      const game=researchWaiting.values().next().value;
+      researchWaiting.delete(game);
+      if (state.globalUrlData.urls.includes(game)) await readNextMarket(game);
+    }
+  } finally { researchBusy=false; }
+}
+
+async function readNextMarket(sub) {
+  const url=new URL(sub);
+  const next=["player-rebounds","player-assists","player-combos"].map(tab=>{
+    url.searchParams.set("tab",tab);
+    return url.href;
+  }).sort((a,b)=>(researchReads.get(a)??0)-(researchReads.get(b)??0))[0];
+  const now=Date.now();
+  if(now-(researchReads.get(next)??0)<150000) return;
+  for(const [address,at] of researchReads) if(now-at>3600000) researchReads.delete(address);
+  researchReads.set(next,now);
+  let id;
+  try {
+    id=(await chrome.tabs.create({url:next,active:false})).id;
+    await waitForTabComplete(id,15000);
+    for(let i=0;i<12 && state.running;i++) {
+      const tab=await chrome.tabs.get(id);
+      if(tab.active || tab.url!==next) return;
+      if(await countTargetsInTab(id)>0) break;
+      await sleep(500);
+    }
+    if(!state.running) return;
+    const {html}=await extractHtmlFromTab(id,false,{research:true,tabLoadTimeoutMs:4000});
+    const tab=await chrome.tabs.get(id);
+    if (state.running && !tab.active && tab.url===next && state.globalUrlData.urls.includes(sub) &&
+        html.includes('data-research-market="true"')) await postScrape("S",sub,html,true);
+  } catch {
+    console.warn("Supplemental player tab unavailable; continuing the main scan.");
+  } finally {
+    if(id!=null) {
+      const tab=await chrome.tabs.get(id).catch(()=>null);
+      if(tab && !tab.active && (tab.pendingUrl||tab.url)===next) await chrome.tabs.remove(id).catch(()=>{});
+    }
+  }
+}
 
 const posts = new Map();
 function postScrape(type, url, html, quick=false) {
@@ -1119,6 +1174,8 @@ async function scrapeSubWebsite(task) {
     row.lastScrapedAt = new Date().toISOString();
   }
   await postScrape("S", sub, html);
+  if (state.running && !html.includes('data-phase2-live="true"')) void readSupplement(sub);
+
 }
 
 /** @param {Task} task */
@@ -1295,6 +1352,7 @@ async function startMonitoring(mainUrl) {
 }
 
 async function stopMonitoring() {
+  researchWaiting.clear();
   state.running = false;
   state.subUrlStatus.clear();
   state.mainSchedule = { bootstrapped: false, lastScrapeAtMs: null, lastRefreshAtMs: null };

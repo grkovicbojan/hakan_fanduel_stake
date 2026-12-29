@@ -197,7 +197,7 @@
     if (message?.type !== "GET_PAGE_HTML") return false;
 
     (async () => {
-      if (isFanDuelPage() && !message.isMain) watchPrices();
+      if (isFanDuelPage() && !message.isMain && !message.research) watchPrices();
       const skipTargetClicks = message.skipTargetClicks === true;
       const targetHitCount = await runTargetInteraction(skipTargetClicks);
       let data;
@@ -217,6 +217,7 @@
             return;
           }
           const clone = tag.cloneNode(true);
+          if (message.research) clone.setAttribute("data-research-market","true");
 
           clone.querySelectorAll("svg, img").forEach(el => el.remove());
           clone.querySelectorAll("*").forEach(el => el.removeAttribute("class"));

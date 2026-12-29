@@ -10,10 +10,13 @@ BetBurger grant and loading the directory does not start client-side polling.
 | Sportsbook – FanDuel | `/sportsbook` | `fanduel-sportsbook` |
 | Tipico – FanDuel · Phase 1 | `/tipico-phase-1` | `fanduel-tipico` |
 | Tipico – FanDuel · Phase 2 | `/tipico-phase-2` | `fanduel-tipico-phase-2` |
+| NBA Props – Performance Tracker | `/performance` | `nba-performance` |
 
-**Users** (`/admin/users`): choose Edit, select any combination of the four grants and
+**Users** (`/admin/users`): choose Edit, select any combination of the five project grants and
 save. Phase 2 is opt-in, including for existing Phase 1 users. No data migration or
 password reset is required. With no grants the user sees an empty directory.
+**Phase 2 · Advanced model analysis** is a separate opt-in feature inside Phase 2. It requires the Phase 2 grant. The shared paper study is a separate project with no implicit grant from Phase 1, Phase 2, Premium or channel access. Only administrators change the study rules. See [Research and performance tracking](docs/collectors.md#nba-props-performance-tracker).
+
 Channel permissions are separate from project grants. The remaining administrator pages are
 **Telegram** (`/admin/telegram`) for personal, Internal, Premium and other group destinations,
 **WhatsApp** (`/admin/whatsapp`) for inactive drafts, **Extensions** (`/admin/extensions`),
@@ -55,6 +58,7 @@ backend/src/
     sportsbook/               Stake / FanDuel jobs, workers, dashboard, settings and alerts
     tipico-phase-1/           Main-line matching and comparison endpoints
     tipico-phase-2/           Independent monitoring, alternative lines, push and evidence
+    performance/              Paper entries, price history, grading and performance reporting
 frontend/src/
   App.jsx                     One route map with lazy-loaded screens
   common/                     Navigation, directory, users, extensions, tables and HTTP client
@@ -63,6 +67,7 @@ frontend/src/
     sportsbook/
     tipico-phase-1/
     tipico-phase-2/
+    performance/
 shared/                       Project IDs, paths and pricing shared by both builds
 extensions/                   FanDuel and Tipico Chrome collectors, shared controls and packager
 ```
@@ -90,7 +95,7 @@ npm start                   # One process: portal on 4100 and collector intake o
   The separate intake listener serves only the extension POST endpoints /api/health,
   /api/scrape, /lines/collect and /ext/heartbeat. Do not expose a second web UI.
 - Run exactly one backend instance. On the existing host, the PM2 name
-  `betburger-test` is retained for compatibility; it starts all four modules.
+  `betburger-test` is retained for compatibility; it starts all five modules.
   Do not run the retired collector service alongside it. Web Push uses the same
   account service as the website, not a second login or a local HTTP callback.
 - During development use `npm run dev:backend` and `npm run dev:frontend`. The Vite

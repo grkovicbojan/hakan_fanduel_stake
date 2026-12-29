@@ -23,7 +23,7 @@ WITH batches AS (
       FILTER (WHERE source='alt' AND odds>1) AS alts
   FROM line_odds_history h JOIN p2_games p USING(game_id)
   JOIN line_games g USING(book,game_id) LEFT JOIN line_scans s USING(book,game_id)
-  WHERE h.book='fanduel' AND h.market='points' AND source IN ('main','milestone','alt')
+  WHERE h.book='fanduel' AND h.market IN ('points','rebounds','assists','pra') AND source IN ('main','milestone','alt')
     AND h.at<least(p.live_at,s.live_at,greatest(p.starts,p.pre_until),coalesce(g.start_time,s.scheduled))
   GROUP BY h.game_id,h.player_key,h.market,h.at
 ), observed AS (
@@ -44,8 +44,8 @@ SELECT o.game_id,o.player_key,o.market,o.last_seen_at AS at,
   json_agg(json_build_array(line,side,odds)) FILTER (WHERE source='alt') AS alts
 FROM line_odds o JOIN line_games g USING(book,game_id) LEFT JOIN line_scans s USING(book,game_id)
 JOIN p2_games p USING(game_id)
-WHERE o.book='fanduel' AND o.market='points' AND source IN ('main','milestone','alt')
-  AND o.gone_at IS NULL AND odds>1 AND o.last_seen_at=g.main_seen_at
+WHERE o.book='fanduel' AND o.market IN ('points','rebounds','assists','pra') AND source IN ('main','milestone','alt')
+  AND o.gone_at IS NULL AND odds>1 AND (o.market<>'points' OR o.last_seen_at=g.main_seen_at)
   AND NOT EXISTS (
     SELECT 1 FROM line_odds other
     WHERE other.book=o.book AND other.game_id=o.game_id AND other.player_key=o.player_key
@@ -61,7 +61,7 @@ SELECT g.book,g.game_id,g.game_name,g.teams_key,coalesce(g.start_time,s.schedule
   least(s.live_at,p.live_at,greatest(p.starts,p.pre_until),g.start_time,s.scheduled) AS cutoff,
   json_object_agg(o.player_key,o.player_name) AS players
 FROM line_games g JOIN (SELECT DISTINCT ON (book,game_id,player_key)
-  book,game_id,player_key,player_name FROM line_odds WHERE market='points'
+  book,game_id,player_key,player_name FROM line_odds WHERE market IN ('points','rebounds','assists','pra')
   ORDER BY book,game_id,player_key,last_seen_at DESC) o USING(book,game_id)
 LEFT JOIN line_scans s USING(book,game_id) LEFT JOIN p2_games p ON g.book='fanduel' AND p.game_id=g.game_id
 WHERE g.book IN ('fanduel','tipico')
@@ -69,10 +69,10 @@ GROUP BY g.book,g.game_id,g.game_name,g.teams_key,s.scheduled,p.starts,s.live_at
 
 const tipico = `
 SELECT game_id,player_key,market,side,line,odds,at,id FROM line_odds_history
-WHERE book='tipico' AND market='points' AND source='main'
+WHERE book='tipico' AND market IN ('points','rebounds','assists','pra') AND source='main'
 UNION ALL
 SELECT game_id,player_key,market,side,line,odds,last_seen_at AS at,0 AS id FROM line_odds
-WHERE book='tipico' AND market='points' AND source='main' AND gone_at IS NULL
+WHERE book='tipico' AND market IN ('points','rebounds','assists','pra') AND source='main' AND gone_at IS NULL
 ORDER BY at,id`;
 
 const playerId = (game,key) => JSON.stringify([game,key]);
@@ -98,8 +98,8 @@ function tipicoLookup(games, quotes) {
     // At a full MAIN commit even unchanged rows are refreshed; missing
     // selections receive a withdrawal in the same transaction.
     if (q.odds>1) {
-      if (!checks.has(q.game_id)) checks.set(q.game_id,[]);
-      const times=checks.get(q.game_id);
+      if (!checks.has(q.game_id+":"+q.market)) checks.set(q.game_id+":"+q.market,[]);
+      const times=checks.get(q.game_id+":"+q.market);
       if (+times.at(-1)!==+q.at) times.push(q.at);
     }
     const id=quoteId(q.game_id,q.player_key,q.market,q.side);
@@ -113,7 +113,7 @@ function tipicoLookup(games, quotes) {
     // A whole Tipico side can move in one commit (gone + new). Use its
     // latest observation at or before the FD page, never a future quote.
     const last=rows.findLast(q=>q.at<=batch.at);
-    const checked=checks.get(pair.tp.game_id)?.findLast(at=>at<=batch.at);
+    const checked=checks.get(pair.tp.game_id+":"+batch.market)?.findLast(at=>at<=batch.at);
     if (!last || !checked || +checked<+last.at || batch.at-checked>=600000) return null;
     const live=rows.filter(q=>+q.at===+last.at && q.odds>1);
     if (new Set(live.map(q=>q.line)).size!==1) return null;
@@ -179,6 +179,7 @@ export async function collectSamples(client,previous=[]) {
   const quotes=await read(tipico);
   const batches=await read(snapshots);
   for (const row of await read(latest)) batches.push(row);
-  const [start]=await read("SELECT min(first_seen_at) AS first FROM line_odds WHERE book='fanduel' AND source='milestone' AND market='points'");
-  return selectSamples(games,batches.filter(b=>start.first && b.at>=start.first),quotes,previous);
+  const starts=await read("SELECT market,min(first_seen_at) AS first FROM line_odds WHERE book='fanduel' AND source='milestone' GROUP BY market");
+  const since=new Map(starts.map(r=>[r.market,r.first]));
+  return selectSamples(games,batches.filter(b=>since.has(b.market) && b.at>=since.get(b.market)),quotes,previous);
 }

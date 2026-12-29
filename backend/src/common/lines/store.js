@@ -141,6 +141,7 @@ async function ingestNow({ book, gameId, teamsKey, gameName, pageUrl, startTime 
       await client.query("ROLLBACK");
       return { skipped: "older than the last saved page" };
     }
+    const auxiliary = rows.length>0 && rows.every(r=>["rebounds","assists","pra"].includes(r.market));
     const hasMain = sections.includes("main");
     const held = book==="tipico" ? await screenTipico(client,gameId,teamsKey,at,rows) : [];
     if (book === "tipico" && confirmShrink && prev?.main_seen_at) {
@@ -171,7 +172,7 @@ async function ingestNow({ book, gameId, teamsKey, gameName, pageUrl, startTime 
         return { skipped:"Unverified player points held", held };
       }
     }
-    await client.query(
+    if (!auxiliary || !prev) await client.query(
       `INSERT INTO line_games (book, game_id, teams_key, game_name, page_url, start_time, first_seen_at, last_seen_at, main_seen_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $7, CASE WHEN $8::boolean THEN $7::timestamptz END)
        ON CONFLICT (book, game_id) DO UPDATE SET
@@ -315,8 +316,14 @@ async function ingestNow({ book, gameId, teamsKey, gameName, pageUrl, startTime 
     }
 
     await client.query("COMMIT");
+    // Preserve successive price changes for fixed-line history even if the
+    // next commit overtakes the independent study reader.
+    savedPages.emit("paper",{book,gameId,at,rows:history.length ? rows : []});
+    if (auxiliary) {
+      return { inserted:inserts.length,changed:updates.length,gone:gone.length,mainlineChanges:0 };
+    }
     // Phase 2 listeners run after commit and never block or roll back Phase 1.
-    const marketChanges = book==="fanduel" ? history.filter(r=>r.source!=="main")
+    const marketChanges = book==="fanduel" ? history.filter(r=>r.source!=="main" && !["rebounds","assists","pra"].includes(r.market))
       .map(r=>({playerKey:r.playerKey,playerName:r.playerName ?? existing.get(keyOf(r))?.player_name,
         source:r.source,market:r.market,line:r.line,side:r.side,odds:r.odds,event:r.event,old:existing.get(keyOf(r))?.odds})) : [];
     savedPages.emit("saved", { book, gameId, teamsKey, gameName, pageUrl, at, live, newMain, priceChanges, marketChanges, changed: history.length > 0 });
@@ -366,7 +373,7 @@ export async function activeLines() {
             s.scheduled, s.pre_until, s.live_at
      FROM line_odds o JOIN line_games g ON g.book = o.book AND g.game_id = o.game_id
      LEFT JOIN line_scans s ON s.book=g.book AND s.game_id=g.game_id
-     WHERE ${activeLineSql("o", "g")} AND s.live_at IS NULL`
+     WHERE ${activeLineSql("o", "g")} AND s.live_at IS NULL AND o.market NOT IN ('rebounds','assists','pra')`
   );
   return rows;
 }

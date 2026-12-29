@@ -15,6 +15,7 @@ const icons = {
   whatsapp: <path d="M4 17a10 10 0 1 1 4 4l-5 1 1-5ZM8 7c-3 4 4 11 8 9l1-2-3-1-1 1-3-3 1-1-1-3Z"/>,
   history: <path d="M3 11a9 9 0 1 1 3 8M3 5v6h6m3-4v6l4 2"/>,
   down: <path d="m6 9 6 6 6-6" />,
+  'nba-performance': <path d="M3 3v18h18M7 17v-6m5 6V6m5 11V9m4 8V3"/>,
   betburger: <><path d="M8 5 2 12l6 7M16 5l6 7-6 7M14 3l-4 18"/></>,
   'fanduel-sportsbook': <><path d="M3 7h18l-4-4m4 14H3l4 4M19 11v2M5 11v2"/></>,
   'fanduel-tipico': <><path d="M3 7h5m4 0h9M3 17h10m4 0h4"/><circle cx="10" cy="7" r="2.4"/><circle cx="15" cy="17" r="2.4"/></>,

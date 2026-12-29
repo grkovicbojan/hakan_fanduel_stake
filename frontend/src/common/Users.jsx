@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useConfirmation } from './Confirmation.jsx';
 import { api } from './adminApi.js';
-import { PHASE2 } from '../../../shared/projects.mjs';
+import { PHASE2, RESEARCH } from '../../../shared/projects.mjs';
 import { Icon } from './Workspace.jsx';
 import DataTable from './DataTable.jsx';
 import { utc } from './format.js';
@@ -37,7 +37,7 @@ export default function Users() {
     catch (e) {setMsg(['bad',e.message]);}
     finally {setSaving(false);}
   };
-  const togglePage = id => setForm(f => ({ ...f, pages: f.pages.includes(id) ? f.pages.filter(p => p !== id) : [...f.pages, id] }));
+  const togglePage = id => setForm(f => ({ ...f, pages: f.pages.includes(id) ? f.pages.filter(p => p !== id && !(id===PHASE2 && p===RESEARCH)) : [...f.pages, id] }));
   const edit = u => {
     setForm({ name: u.name, password: '', pages: u.pages });
     setEditing(true);
@@ -89,7 +89,7 @@ export default function Users() {
     } finally { setSaving(false); }
   };
 
-  const label = id => data?.pages.find(p => p.id === id)?.label ?? id;
+  const label = id => id===RESEARCH?'Advanced model analysis':data?.pages.find(p => p.id === id)?.label ?? id;
   return (
     <>
       <h1>Users</h1>
@@ -140,7 +140,7 @@ export default function Users() {
           </div>
           <fieldset className="project-choices" disabled={saving}>
             <legend>Project access</legend>
-            <p className="muted small">Choose any combination. Phase 1 and Phase 2 are independent. Leave all unchecked to grant no access.</p>
+            <p className="muted small">Each project is independent. Performance Tracker grants access to the shared paper study, including manual tracking. Leave all unchecked to grant no access.</p>
             <div>
               {data.pages.map(p => (
                 <label key={p.id} data-project={p.id}>
@@ -148,6 +148,10 @@ export default function Users() {
                   <Icon name={p.id} size={19}/>{p.label}
                 </label>
               ))}
+              <label data-project={RESEARCH}>
+                <input type="checkbox" disabled={!form.pages.includes(PHASE2)} checked={form.pages.includes(RESEARCH)}
+                  onChange={()=>togglePage(RESEARCH)}/><Icon name={PHASE2} size={19}/>Phase 2 · Advanced model analysis
+              </label>
             </div>
           </fieldset>
           <div className="row">

@@ -3,7 +3,7 @@ import { Login } from './common/Session.jsx';
 import { Workspace } from './common/Workspace.jsx';
 import Projects from './common/Projects.jsx';
 import {
-  BETBURGER, PHASE1, PHASE2, SPORTSBOOK, adminExtensions, adminUsers, adminTelegram, adminWhatsApp, adminHistory, pagePath, projectById,
+  BETBURGER, PHASE1, PHASE2, TRACKER, SPORTSBOOK, adminExtensions, adminUsers, adminTelegram, adminWhatsApp, adminHistory, pagePath, projectById,
   sportsbookAlerts, sportsbookSettings
 } from '../../shared/projects.mjs';
 
@@ -25,6 +25,7 @@ const screens = new Map([
   [projectById[SPORTSBOOK].home, { project: SPORTSBOOK, Screen: screen(projectById[SPORTSBOOK].home, () => import('./projects/sportsbook/Dashboard.jsx')), tab: 'Dashboard' }],
   [sportsbookAlerts, { project: SPORTSBOOK, Screen: screen(sportsbookAlerts, () => import('./projects/sportsbook/Alert.jsx')), tab: 'Alerts' }],
   [sportsbookSettings, { project: SPORTSBOOK, Screen: screen(sportsbookSettings, () => import('./projects/sportsbook/Settings.jsx')), tab: 'Settings', adminOnly: true }],
+  [projectById[TRACKER].home, { project: TRACKER, Screen: lazy(() => import('./projects/performance/Tracker.jsx')) }],
   [projectById[PHASE1].home, { project: PHASE1, Screen: screen(projectById[PHASE1].home, () => import('./projects/tipico-phase-1/Tipico.jsx')) }],
   [projectById[PHASE2].home, { project: PHASE2, Screen: screen(projectById[PHASE2].home, () => import('./projects/tipico-phase-2/Phase2.jsx')) }],
 ]);
@@ -39,7 +40,7 @@ export default function App() {
         {[...screens].filter(([, item]) => item.tab && (!item.adminOnly || me.isAdmin)).map(([url, item]) =>
           <a href={url} key={url} className={path === url ? 'active' : ''} aria-current={path === url ? 'page' : undefined}>{item.tab}</a>)}
       </nav>}
-      <Suspense fallback={<p role="status">Loading…</p>}><Screen allowed={allowed}/></Suspense>
+      <Suspense fallback={<p role="status">Loading…</p>}><Screen allowed={allowed} me={me}/></Suspense>
     </main>}
   </Workspace>;
 }

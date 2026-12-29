@@ -1,6 +1,6 @@
 import { all, one } from './db/portal.js';
 import { UserError } from './http.js';
-import { projectById } from '../../../shared/projects.mjs';
+import { projectById, TRACKER } from '../../../shared/projects.mjs';
 import { availableEvents } from '../../../shared/notificationRules.mjs';
 import { validPercent } from '../../../shared/marketRules.mjs';
 
@@ -8,7 +8,7 @@ export function groupRoute(input, catalog) {
   const { projects, photo = false, video = false, events, minimum, margin } = input ?? {};
   const label = typeof input?.label === 'string' ? input.label.trim() : '';
   if (!label || label.length > 80 || /[\r\n]/.test(label)) throw new UserError('Enter a label of up to 80 characters.');
-  if (!Array.isArray(projects) || !projects.length || !projects.every(k => typeof k === 'string' && Object.hasOwn(projectById,k))) {
+  if (!Array.isArray(projects) || !projects.length || !projects.every(k => typeof k === 'string' && Object.hasOwn(projectById,k) && k!==TRACKER)) {
     throw new UserError('Select at least one project.');
   }
   const permitted = availableEvents(projects, catalog);

@@ -1,15 +1,18 @@
 import { createHash } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
-import { stat } from 'node:fs/promises';
+import { canAccess,RESEARCH } from '../../../../../shared/projects.mjs';
+import { promisify } from 'node:util';
+import { gunzip,createGunzip } from 'node:zlib';
+import { readFile,stat } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
-import { createGunzip } from 'node:zlib';
 import { pipeline } from 'node:stream/promises';
 import { env } from '../../../common/config/env.js';
 
 // Never merge snapshots across databases, including isolated test clusters.
 const sourceId=createHash('sha256').update(JSON.stringify([env.dbHost,env.dbPort,env.dbName])).digest('hex').slice(0,16);
 export const reportFile=fileURLToPath(new URL('../../../../data/experiments/alt-v1-'+sourceId+'.json.gz',import.meta.url));
+const unpack=promisify(gunzip);
 let running;
 let lastAttempt=0;
 
@@ -45,6 +48,13 @@ export function mountExperiment(router) {
             res.set('X-Experiment-Stale','1');
           }
         }
+      }
+      // A pre-existing Phase 2 grant still gets the original points-only
+      // experiment. Other player markets require an explicit research grant.
+      if(!canAccess(req.user,RESEARCH)) {
+        const report=JSON.parse(await unpack(await readFile(reportFile)));
+        report.samples=report.samples.filter(r=>r.market==='points');
+        return res.json(report);
       }
       res.type('application/json').vary('Accept-Encoding');
       if (req.acceptsEncodings('gzip')) {

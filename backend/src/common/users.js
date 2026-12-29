@@ -4,7 +4,7 @@
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
-import { projects, PHASE2 } from '../../../shared/projects.mjs';
+import { projects, PHASE2, RESEARCH } from '../../../shared/projects.mjs';
 import { all, one, tx } from './db/portal.js';
 
 const scrypt = promisify(crypto.scrypt);
@@ -67,7 +67,7 @@ export class Users extends EventEmitter {
   async save(rawName, { pages, password } = {}) {
     const name = String(rawName || '').trim().toLowerCase();
     if (!NAME.test(name)) throw new UserInputError('User name: 2–32 letters, digits, dot, dash or underscore');
-    if (!Array.isArray(pages) || pages.some(p => !ALL_PAGES.includes(p))) throw new UserInputError(`Projects must be some of: ${ALL_PAGES.join(', ')}`);
+    if (!Array.isArray(pages) || pages.some(p => !ALL_PAGES.includes(p) && !(p===RESEARCH && pages.includes(PHASE2)))) throw new UserInputError(`Projects must be some of: ${ALL_PAGES.join(', ')}`);
     if (password != null && password !== '' && String(password).length < MIN_PASSWORD) {
       throw new UserInputError(`Password: at least ${MIN_PASSWORD} characters`);
     }

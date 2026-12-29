@@ -93,6 +93,10 @@ test('users in the database: save, verify, change pages, no password = no login,
   const users = new Users(db);
   await assert.rejects(users.save('a', { pages: [] }), /User name/);
   await assert.rejects(users.save('hakan', { pages: ['nope'] }), /Projects must be/);
+  await assert.rejects(users.save('hakan', { pages: ['phase2-advanced-analysis'] }), /Projects must be/);
+  const grant=['fanduel-tipico-phase-2','phase2-advanced-analysis'];
+  assert.deepEqual((await users.save('researcher',{pages:grant})).pages,grant);
+  await users.remove('researcher');
   await assert.rejects(users.save('hakan', { pages: [], password: 'short' }), /at least 8/);
 
   const saved = await users.save('Hakan', { pages: ['betburger', 'fanduel-sportsbook'] });
@@ -131,7 +135,7 @@ test('site: admin manages users, a user only reaches his pages, FanDuel data goe
   const req = (path, headers, init = {}) => fetch(base + path, { redirect: 'manual', ...init, headers: { ...headers, ...init.headers } });
 
   assert.equal((await req('/api/me', {})).status, 401);
-  assert.deepEqual(await (await req('/api/me', boss)).json().then(({sessionId,...account}) => account), { name: 'boss', isAdmin: true, pages: ['betburger', 'fanduel-sportsbook', 'fanduel-tipico', 'fanduel-tipico-phase-2'] });
+  assert.deepEqual(await (await req('/api/me', boss)).json().then(({sessionId,...account}) => account), { name: 'boss', isAdmin: true, pages: ['betburger', 'fanduel-sportsbook', 'fanduel-tipico', 'fanduel-tipico-phase-2', 'nba-performance'] });
   const put = await req('/api/admin/users/hakan', boss, {
     method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pages: ['betburger', 'fanduel-sportsbook'], password: 'hakan-pass' }),
   });
@@ -155,7 +159,7 @@ test('site: admin manages users, a user only reaches his pages, FanDuel data goe
   assert.equal((await req('/fanduel-api/lines/compare', boss)).status, 200);
 });
 
-test('the four grants are independent for all 16 combinations, including existing Tipico users', async t => {
+test('the five grants are independent for all 32 combinations, including existing Tipico users', async t => {
   const db = await testDb(t);
   const root = await mkdtemp(join(tmpdir(), 'project-access-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -185,7 +189,8 @@ test('the four grants are independent for all 16 combinations, including existin
     ['betburger', '/betburger', '/api/status'],
     ['fanduel-sportsbook', '/sportsbook', '/fanduel-api/dashboard'],
     ['fanduel-tipico', '/tipico-phase-1', '/fanduel-api/lines/compare?book=tipico'],
-    ['fanduel-tipico-phase-2', '/tipico-phase-2', '/fanduel-api/lines/phase-2/board']
+    ['fanduel-tipico-phase-2', '/tipico-phase-2', '/fanduel-api/lines/phase-2/board'],
+    ['nba-performance','/performance','/api/performance/access']
   ];
   const change = async (pages, password) => {
     const response = await call('/api/admin/users/member', { admin:true, body:{ pages, password } });
@@ -198,7 +203,7 @@ test('the four grants are independent for all 16 combinations, including existin
   await change(['fanduel-tipico'], 'visible-demo');
   member = await login(url, 'member', 'visible-demo');
   assert.equal((await call('/tipico-phase-2', {headers:{accept:'text/html'}})).headers.get('location'), '/');
-  for (let mask=0;mask<16;mask++) {
+  for (let mask=0;mask<32;mask++) {
     const pages = cases.filter((_, i) => mask & (1 << i)).map(c => c[0]);
     await change(pages);
     assert.deepEqual((await (await call('/api/me')).json()).pages,pages);
@@ -212,6 +217,12 @@ test('the four grants are independent for all 16 combinations, including existin
     }
     assert.equal((await call('/fanduel/tipico/phase-2-push.js')).status, mask & 8 ? 200 : 403);
     assert.equal((await call('/fanduel-api/lines/phase-2/history')).status, mask & 8 ? 200 : 403);
+    assert.equal((await call('/api/performance/settings',{method:'POST',body:{}})).status,403);
+    if (!(mask & 16)) {
+      for (const path of ['/api/performance/report','/api/performance/bets/1','/api/performance/picks'])
+        assert.equal((await call(path)).status,403);
+      assert.equal((await call('/api/performance/track',{method:'POST',body:{}})).status,403);
+    }
     assert.deepEqual(await audience(),mask & 8 ? ['member','owner'] : ['owner']);
   }
   for (const path of ['/admin/users','/api/admin/users','/admin/extensions','/sportsbook/settings',

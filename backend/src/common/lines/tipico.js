@@ -4,6 +4,7 @@
 // JSON-LD (schema.org SportsEvent: homeTeam, awayTeam, startDate, url ".../de/event/734096310").
 //
 // Match the source site's labels at the input boundary. All downstream markets use English names.
+import { numericMarket } from "./researchMarkets.js";
 import source from "../data/tipico-labels.json" with { type: "json" };
 import { decodeEntities, playerKey, teamsKey } from "./normalize.js";
 
@@ -121,7 +122,7 @@ export function parseTipicoPlayers(html) {
     if (!p) continue;
     const [, name, team, description] = p;
     const rest = description.replace(source.overUnder, "Over/Under")
-      .replace(source.points, "Points").replace(source.inGame, "in game");
+      .replace(source.points, "Points").replace(source.assists,"Assists").replace(source.inGame, "in game");
     const prices = Object.fromEntries([...buttons.matchAll(BUTTON)].map((b) => [b[1], tipicoOdds(b[2])]));
     const key = playerKey(name);
     const push = (section, market, side, line, odds, origin = "line") => {
@@ -143,6 +144,19 @@ export function parseTipicoPlayers(html) {
       push(origin, "points", "under", line, prices["-"], origin);
     } else if ((x = rest.match(/^(\d+)\+ Points\??$/i))) {
       push("milestone", "points", "over", Number(x[1]) - 0.5, yes, "milestone");
+    } else if ((x=rest.match(/^Over\/Under (\d+(?:[,.]\d+)?) (.+)$/i)) && numericMarket(x[2])) {
+      const market=numericMarket(x[2]),origin=alternateGroup?'alt':'main';
+      const line=Number(x[1].replace(",","."));
+      const id=market+":"+key;
+      if(!alternateGroup) {
+        if (!thresholds.has(id)) thresholds.set(id,new Set());
+        thresholds.get(id).add(line);
+      }
+      for(const [side,sign] of [["over","+"],["under","-"]])
+        push(market+":"+origin,market,side,line,prices[sign],origin);
+    } else if ((x=rest.match(/^([1-9]\d*)\+ ([^?]+)\??$/i)) && numericMarket(x[2])) {
+      const market=numericMarket(x[2]);
+      push(market+":milestone",market,"over",Number(x[1])-0.5,yes,"milestone");
     } else if (/^Double-Double in (?:the )?game\?$/i.test(rest)) {
       push("double_double", "double_double", "yes", 0, yes);
     } else if (/^Triple-Double in (?:the )?game\?$/i.test(rest)) {
@@ -152,7 +166,7 @@ export function parseTipicoPlayers(html) {
   // A plain Over/Under row is the regular full-game market. With multiple
   // unmarked thresholds, keep the prices for audit but don't guess which is main.
   for (const row of rows) {
-    if (row.source === "main" && thresholds.get(row.playerKey).size > 1) row.source = "ambiguous";
+    if (row.source === "main" && thresholds.get(row.market==="points"?row.playerKey:row.market+":"+row.playerKey).size > 1) row.source = "ambiguous";
   }
   // Preview and expanded sections can repeat the same quote. Treat them
   // as one price while keeping different sources and thresholds separate.

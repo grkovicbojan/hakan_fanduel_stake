@@ -1,4 +1,4 @@
-// All four projects use the signed-in site origin. Secrets never enter the build.
+// All projects use the signed-in site origin. Secrets never enter the build.
 export async function call(method, url, body, headers = {}, signal) {
   const binary = body instanceof Blob;
   const response = await fetch(url, {

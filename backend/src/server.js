@@ -26,6 +26,8 @@ import { startScheduler, sportsbookIngest } from './projects/sportsbook/schedule
 import { TaskQueue } from './projects/sportsbook/orchestrator/taskQueue.js';
 import { createLinesRouter } from './projects/tipico-phase-1/router.js';
 import { phase2Router } from './projects/tipico-phase-2/router.js';
+import { performanceRouter } from './projects/performance/router.js';
+import { startStudy } from './projects/performance/worker.js';
 import { Monitor } from './projects/tipico-phase-2/monitor.js';
 import { clearPrivateState } from './projects/tipico-phase-2/personal.js';
 import { AccountBots } from './projects/tipico-phase-2/accountBots.js';
@@ -81,6 +83,7 @@ export async function createApp({ config, db, fetchImpl, telegramFetch, monitor,
     next();
   });
 
+  app.use('/api/performance',express.json({limit:'64kb'}),performanceRouter());
   app.use('/api', express.json({ limit: '100kb' }), accountRouter({ users, config, bots }), betburger.router);
   app.use('/fanduel-api', express.json({ limit: '2mb' }));
   app.use('/fanduel-api/ext', createExtensionRouter());
@@ -125,6 +128,11 @@ export async function startServer(config = loadConfig()) {
   run('Shared line tables', ensureLineSchema);
   run('Extension status', ensureExtensionSchema);
   run('Phase 2 monitor', () => phase2.start());
+  let stopStudy;
+  run('Performance Tracker',async()=>{
+    const end=await startStudy(phase2,!config.mock && process.env.NBA_SCOREBOARD!=='0');
+    if(stopping) await end(); else stopStudy=end;
+  });
   const stopClock = !config.mock && process.env.NBA_SCOREBOARD !== '0' ? startGameClock(phase2) : null;
   const stopWorkers = await startScheduler(queue, Math.max(1, env.cthreadCount));
   const stop = async () => {
@@ -136,6 +144,7 @@ export async function startServer(config = loadConfig()) {
       server.closeAllConnections();
     }
     await stopClock?.();
+    await stopStudy?.();
     await Promise.all([alerts.stop(), phase2.stop(), stopWorkers(), betburger.stop()]);
     await Promise.all([pool.end(), db.end()]);
   };

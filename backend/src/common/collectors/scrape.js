@@ -42,7 +42,7 @@ export function createApiRouter(onScrape) {
       }
       if (game) {
         const result = await ingestFanduelScrape(url, data, at, req.body.quick === true);
-        if (!result) await recordScan("fanduel",game.gameId,"incomplete",new Date());
+        if (!result && !String(data).includes('data-research-market="true"')) await recordScan("fanduel",game.gameId,"incomplete",new Date());
         if (result?.skipped || req.body.quick === true) {
           return res.json({ result: "ok", skipped: result?.skipped });
         }
