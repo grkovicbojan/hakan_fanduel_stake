@@ -5,9 +5,10 @@ import { PHASE2 } from '../../../../shared/projects.mjs';
 import { all, one } from '../../common/db/portal.js';
 import { UserError } from '../../common/http.js';
 import { deliveryFor, rulesFrom } from './personal.js';
-import { valueAlertFor, valueMessage } from './valueAlerts.js';
+import { valueAlertFor } from './valueAlerts.js';
 import { updateRules } from '../../../../shared/valueNotifications.mjs';
-import { renderValueCard } from './valueCard.js';
+import { historyForBatch } from './alertHistory.js';
+import { presentAlert } from './telegramPresentation.js';
 import { pool } from '../../common/db/pool.js';
 import { defaults } from '../../../../shared/marketRules.mjs';
 import { categories, message } from './notify.js';
@@ -37,7 +38,8 @@ function validateToken(token) {
 }
 
 export class AccountBots {
-  constructor(db, admin, keyFile, send = fetch) {
+  constructor(db, admin, keyFile, send = fetch, readMain) {
+    this.readMain=readMain;
     this.db = db;
     this.admin = admin;
     this.premiumOwner = '~premium:' + admin;
@@ -242,7 +244,7 @@ export class AccountBots {
     // A short-lived price may have been corrected even before a retry.
     const retryable = !file && !['share','favorite','watch','value'].includes(category);
     const meta = { destination, category, subject, project, revision:row.revision, retryOf, snapshot, valueKey, valueAmount,
-      text:retryable ? text : null, expires };
+      text:retryable ? (presentation?.retryText??text) : null, expires };
     try {
       await this.history.track(meta, () => sendTelegram(config ?? this.open(row),text,file,this.send,presentation));
     } catch (error) {
@@ -394,6 +396,13 @@ export class AccountBots {
 
   async channels() { return Object.keys(await this.channelInfo()); }
 
+  async sendLegacyAlert(cfg,channel,chosen,expired,history) {
+    const alert=await presentAlert(chosen,history,expired);
+    if(!alert) return;
+    return this.history.track({project:PHASE2,destination:channel,category:chosen.type,subject:chosen.row.player},
+      ()=>sendTelegram(cfg,alert.text,null,this.send,alert.presentation));
+  }
+
   async sendLegacy(channel, text, file, category, subject) {
     return this.history.track({ project:PHASE2, destination:channel, category, subject },
       () => telegram(channel, text, file, this.send));
@@ -425,6 +434,7 @@ export class AccountBots {
         [privateTargets,changes.map(c=>c.row.playerKey)]);
       for (const h of result.rows) muted.add(h.account+':'+h.player_key);
     }
+    const history=historyForBatch(this.readMain);
     const tasks=[];
     for (const target of targets) {
       const config=this.open(target);
@@ -435,7 +445,7 @@ export class AccountBots {
             muted.has((target.user_name ?? target.admin_name)+':'+row.playerKey)) continue;
         const key=createHash('sha256').update(JSON.stringify([config.token.split(':')[0],config.chat,row.bet])).digest('hex');
         const pending=this.valueQueue.get(key) ?? Promise.resolve();
-        const task=pending.catch(()=>{}).then(()=>this.sendValue(target,config,change,expired,key));
+        const task=pending.catch(()=>{}).then(()=>this.sendValue(target,config,change,expired,key,history));
         this.valueQueue.set(key,task);
         tasks.push(task.finally(()=>{if(this.valueQueue.get(key)===task) this.valueQueue.delete(key);}));
       }
@@ -471,17 +481,14 @@ export class AccountBots {
     return this.rememberValue(key,Number.isFinite(prior) ? prior : null);
   }
 
-  async sendValue(target,config,change,expired,key) {
+  async sendValue(target,config,change,expired,key,history) {
     if (expired(change.row)) return;
     const last=await this.lastValue(key,target,change.row);
     const alert=valueAlertFor(change,target,last);
     if (!alert || expired(alert.row)) return;
-    const {text,subject,snapshot,card,keyboard,caption}=valueMessage(alert);
-    const presentation={keyboard,caption,expired:()=>expired(alert.row)};
-    if (alert.rules.format==='photo') {
-      try { presentation.photo=await renderValueCard(card); }
-      catch { /* Rendering is optional; HTML is always available. */ }
-    }
+    const prepared=await presentAlert(alert,history,()=>expired(alert.row),alert.rules.format);
+    if(!prepared) return;
+    const {text,subject,snapshot,presentation}=prepared;
     if (!await one(this.db,'SELECT 1 FROM account_telegram WHERE revision=$1 AND enabled',[target.revision]) ||
         expired(alert.row)) return;
     await this.sendRow(target,text,{config,project:PHASE2,category:'value',subject,snapshot,
@@ -489,7 +496,7 @@ export class AccountBots {
     this.rememberValue(key,alert.row.value);
   }
 
-  async broadcast(event, profiles, seen, expired) {
+  async broadcast(event, profiles, seen, expired, history=historyForBatch(this.readMain)) {
     const rows = await all(this.db, `SELECT t.* FROM account_telegram t LEFT JOIN users u ON u.name=t.user_name
       WHERE t.enabled AND NOT ('value'=ANY(t.events)) AND (t.admin_name=ANY($1::text[]) OR (u.allow_telegram AND u.password_hash IS NOT NULL AND $2=ANY(u.pages))
         OR (t.routing->>'owner'=$3 AND t.routing->'projects' ? $2))`,
@@ -506,7 +513,11 @@ export class AccountBots {
       seen.add(key);
       const start = +new Date(chosen.row.start);
       const expires = Math.min(start || Infinity, chosen.row.expires ?? Infinity, Date.now()+60000);
-      await this.sendRow(row, message(chosen).text, { config, project:PHASE2, category:chosen.type, subject:chosen.row.player, expires });
+      const prepared=await presentAlert(chosen,history,expired,row.value_rules?.format);
+      if(!prepared || expired() || Date.now()>=expires) return;
+      prepared.presentation.retryText=message(chosen).text;
+      await this.sendRow(row,prepared.text,{config,project:PHASE2,category:chosen.type,
+        subject:chosen.row.player,expires,presentation:prepared.presentation});
     }));
     const failed = results.find(r=>r.status==='rejected');
     if (failed) throw failed.reason;

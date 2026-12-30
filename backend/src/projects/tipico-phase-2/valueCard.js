@@ -1,64 +1,130 @@
-import { createCanvas } from '@napi-rs/canvas';
+import {createCanvas} from '@napi-rs/canvas';
 
-// Native, local rendering: no browser, remote fonts or external image service.
-export function renderValueCard({value,change,game,player,alert,start,fairLabel,fair,tipico,down}) {
-  const w=940, h=change?454:406;
-  const canvas=createCanvas(w,h), c=canvas.getContext('2d');
-  const green='#3bdf8d', bright='#f8fafc', soft='#c6cdd6', accent=down?'#ff9b80':green;
-  c.fillStyle='#181b20'; c.fillRect(0,0,w,h);
-  function text(s,x,y,size,color=bright,bold=false,max=w-x-30) {
-    c.font=(bold?'bold ':'')+size+'px "DejaVu Sans", sans-serif';
-    c.fillStyle=color; c.fillText(s,x,y,max);
+const bg='#090e14',white='#f6f8fa',soft='#b9c7d9',rule='#607082';
+const lime='#e0ff19',green='#54ef97',blue='#38bafa',red='#ff817e';
+const tones={fd:blue,tp:red,fair:green,neutral:white};
+const width=1120;
+const font=size=>'bold '+size+'px "DejaVu Sans", sans-serif';
+
+// The buttons belong to Telegram's inline keyboard, never to this bitmap.
+export function renderValueCard(card) {
+  const {value,previous,title,alert,start,game,player,columns,history,notes,oddsHeading}=card;
+  const canvas=createCanvas(width,1);
+  const c=canvas.getContext('2d');
+  const measure=(s,size)=>{c.font=font(size);return c.measureText(String(s)).width;};
+  const split=(s,size)=>{
+    if (measure(s,32)<=990) return [s];
+    const words=s.split(' ');
+    const lines=[''];
+    for(const word of words){
+      const next=(lines.at(-1)+' '+word).trim();
+      if(lines.at(-1) && measure(next,size)>990 && lines.length<3) lines.push(word);
+      else lines[lines.length-1]=next;
+    }
+    return lines;
+  };
+  const teams=split(game,36),pick=split(player,36);
+  const header=previous||title&&value?132:104;
+  const infoHeight=54+(teams.length+pick.length)*50+14+notes.length*39;
+  const priceHeight=columns.length?174:0;
+  const height=header+infoHeight+priceHeight+(history.length?86+54*history.length:12);
+  canvas.height=height;
+  c.fillStyle=bg;c.fillRect(0,0,width,height);
+  c.textBaseline='middle';c.lineCap='round';c.lineJoin='round';
+  function text(s,x,y,size,color=white,max=width-40,align='center') {
+    const w=measure(s,size);
+    c.font=font(Math.min(size,Math.max(18,Math.floor(size*max/(w||1)))));
+    c.fillStyle=color;c.textAlign=align;
+    c.fillText(String(s),x,y,max);
   }
-  function circle(x,y,r,color,fill=true) {
-    c.beginPath();c.arc(x,y,r,0,Math.PI*2);
-    if(fill){c.fillStyle=color;c.fill();}
-    else{c.strokeStyle=color;c.lineWidth=3;c.stroke();}
+  function line(x,y,a,b,color=rule,thickness=2) {
+    c.strokeStyle=color;c.lineWidth=thickness;c.beginPath();c.moveTo(x,y);c.lineTo(a,b);c.stroke();
   }
-  function line(x,y,a,b,color) {
-    c.strokeStyle=color;c.lineWidth=3;c.beginPath();c.moveTo(x,y);c.lineTo(a,b);c.stroke();
+  function circle(x,y,r,color,stroke=0) {
+    c.beginPath();c.arc(x,y,r,0,2*Math.PI);
+    if(stroke){c.strokeStyle=color;c.lineWidth=stroke;c.stroke();}
+    else {c.fillStyle=color;c.fill();}
   }
-  // Keep the observation time above the divider, separate from game start.
-  c.save();
-  c.textAlign='right';
-  const top=change?24:0;
-  text('Alert · '+alert.date,w-34,top+34,23,soft,false,320);
-  text(alert.time,w-34,top+71,32,bright,true,320);
-  c.restore();
-  const headlineWidth=w-87-370;
-  if (change) {
-    // Use a drawn refresh icon even on systems without emoji fonts.
-    c.save();c.translate(49,43);
-    for (let i=0;i<2;i++){
-      c.rotate(Math.PI);c.lineWidth=4;c.strokeStyle='#86c1ff';
-      c.beginPath();c.arc(0,0,16,0.08,2.65);c.stroke();
-      line(-15,9,-16,20,'#86c1ff');line(-15,9,-4,11,'#86c1ff');
+  // Draw the recognition icons locally so missing emoji fonts cannot result
+  // in an empty square or require a network request on the send path.
+  function icon(kind,y) {
+    const x=62;
+    if(kind==='ball') {
+      circle(x,y,21,'#ff9e37');
+      line(x-20,y,x+20,y,'#673825',3);line(x,y-20,x,y+20,'#673825',3);
+      for(const d of [-1,1]){
+        c.beginPath();c.moveTo(x+d*14,y-16);c.quadraticCurveTo(x+d*2,y,x+d*14,y+16);c.stroke();
+      }
+    } else if(kind==='clock') {
+      circle(x,y,18,soft,4);line(x,y,x,y-11,soft,4);line(x,y,x+10,y+5,soft,4);
+    } else {
+      circle(x,y,21,'#ff5663');circle(x,y,15,white);circle(x,y,9,'#ff5663');circle(x,y,3,white);
+      line(x,y,x+21,y-21,'#58befe',4);line(x+14,y-14,x+14,y-22,'#58befe',4);
+      line(x+14,y-14,x+22,y-14,'#58befe',4);
+    }
+  }
+
+  const divider=636,mid=divider/2;
+  if(previous) {
+    c.save();c.translate(mid-151,34);
+    for(let i=0;i<2;i++){
+      c.rotate(Math.PI);c.lineWidth=3.5;c.strokeStyle=blue;
+      c.beginPath();c.arc(0,0,14,0.12,2.65);c.stroke();
+      line(-12,7,-13,16,blue,3.5);line(-12,7,-2,10,blue,3.5);
     }
     c.restore();
-    text('VALUE UPDATE',87,58,36,bright,true,headlineWidth);
-    text(change,87,111,42,accent,true,headlineWidth);
-    c.translate(0,48);
-  } else {
-    circle(49,50,18,green);
-    text(value+' VALUE',87,66,48,green,true,headlineWidth);
+    text('VALUE UPDATE',mid+21,34,32,white,410);
+    const left=previous+' → ',size=Math.min(58,584/measure(left+value,58)*58);
+    const startX=mid-measure(left+value,size)/2;
+    text(left,startX,88,size,soft,measure(left,size)+1,'left');
+    text(value,startX+measure(left,size),88,size,lime,measure(value,size)+1,'left');
+  } else if(value) {
+    if(title) text(title,mid,27,30,soft,600);
+    text(value,mid,title?81:49,title?82:102,lime,584);
+  } else text(title,mid,header/2,43,white,585);
+  line(divider,16,divider,header-16,soft,3);
+  const right=(width+divider)/2;
+  text(value?'EV '+value:'Alert',right,header/2-24,40,value?green:soft,444);
+  text(alert.stamp,right,header/2+23,29,soft,449);
+  line(22,header,width-22,header);
+  let y=header+31;
+  icon('ball',y);
+  for(const name of teams){text(name,108,y,40,white,982,'left');y+=50;}
+  icon('clock',y);text(start,108,y,33,soft,980,'left');y+=50;
+  icon('pick',y);
+  for(const name of pick){text(name,108,y,42,white,982,'left');y+=50;}
+  for(const note of notes){text(note,108,y-4,28,soft,980,'left');y+=39;}
+  y=header+infoHeight;
+  if (columns.length) {
+    line(22,y,width-22,y);
+    const span=(width-40)/columns.length;
+    columns.forEach((col,i)=>{
+      const x=20+span*(i+0.5);
+      if(i) line(x-span/2,y+20,x-span/2,y+priceHeight-20);
+      text(col.label,x,y+34,32,tones[col.tone],span-24);
+      text(col.value,x,y+88,59,white,span-26);
+      text(col.sub,x,y+140,33,col.tone==='fair'?soft:white,span-30);
+    });
+    y+=priceHeight;line(22,y,width-22,y);
   }
-  line(32,93,w-32,93,'#30363d');
-  circle(49,137,17,'#ff984c');
-  line(32,137,66,137,'#663c26');line(49,120,49,154,'#663c26');
-  for (const n of [-1,1]) {
-    c.beginPath();c.moveTo(49+12*n,125);c.quadraticCurveTo(49+4*n,137,49+12*n,149);c.stroke();
+  if(history.length) {
+    y+=17;
+    const left=22,w=width-44;
+    c.fillStyle='#111d29';c.beginPath();c.roundRect(left,y,w,51,[12,12,0,0]);c.fill();
+    text('FD History',52,y+26,31,'#73d7fe',400,'left');
+    text('Line',609,y+26,31);text(oddsHeading,925,y+26,31,white,308);
+    y+=51;
+    for(const h of history) {
+      line(left,y,width-left,y,'#39485a',1.5);
+      if(h.current) {
+        c.fillStyle='#1d3041';c.beginPath();c.roundRect(left+2,y+1,w-4,52,8);c.fill();
+      }
+      text(h.time+(h.label?' · '+h.label:''),52,y+27,30,white,452,'left');
+      text(h.line,609,y+27,32,white,158);
+      if(h.delta) text(h.delta>0?'↑':'↓',677,y+27,38,h.delta>0?green:red,54);
+      text(h.odds,925,y+27,32,white,300);
+      y+=54;
+    }
   }
-  text(game,87,148,30,bright,true);
-  circle(49,192,15,soft,false);
-  line(49,192,49,181,soft);line(49,192,57,196,soft);
-  text('Game start · '+start,87,202,28,soft);
-  circle(49,248,16,'#fb657e');circle(49,248,11,bright);circle(49,248,6,'#fb657e');
-  line(49,248,66,231,'#93c5fd');
-  text(player,87,259,31,bright,true);
-  line(32,293,w-32,293,'#30363d');
-  text(fairLabel,34,335,24,soft,false,480);
-  text(fair,34,378,35,bright,true);
-  text('Tipico Odds',550,335,24,soft);
-  text(tipico,550,378,35,bright,true);
-  return canvas.encode('jpeg',88);
+  return canvas.encode('jpeg',90);
 }

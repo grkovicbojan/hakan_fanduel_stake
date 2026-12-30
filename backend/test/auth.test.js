@@ -217,6 +217,8 @@ test('the five grants are independent for all 32 combinations, including existin
     }
     assert.equal((await call('/fanduel/tipico/phase-2-push.js')).status, mask & 8 ? 200 : 403);
     assert.equal((await call('/fanduel-api/lines/phase-2/history')).status, mask & 8 ? 200 : 403);
+    assert.equal((await call('/fanduel-api/lines/phase-2/line-history?game=123&player=test')).status, mask & 8 ? 404 : 403);
+    assert.equal((await call('/fanduel-api/lines/phase-2/line-history?game=123&player=test&market=pra')).status,403);
     assert.equal((await call('/api/performance/settings',{method:'POST',body:{}})).status,403);
     if (!(mask & 16)) {
       for (const path of ['/api/performance/report','/api/performance/bets/1','/api/performance/picks'])
@@ -436,7 +438,7 @@ test('Telegram: admin-only per-account settings, private lookup, test delivery a
   await send();
   await send({ type: 'alt' });
   assert.deepEqual(calls.slice(2).map(c => c.chat), ['-555', '222']);
-  assert.equal(calls[2].url, 'https://api.telegram.org/bot' + token + '/sendMessage');
+  assert.equal(calls[2].url, 'https://api.telegram.org/bot' + token + '/sendPhoto');
   await users.save('member', { pages: [] });
   await send();
   assert.equal((await request('/member')).eligible, false);

@@ -220,8 +220,9 @@ test('Telegram HTML is short and escaped, marks milestone-only estimates, and us
   assert.match(message.text,/Fair Odds \(Estimated\): <b>1\.7120<\/b>/);
   assert.match(message.text,/Sengun &amp; &lt;Test&gt; – Over 14\.5 Points/);
   assert.doesNotMatch(message.text,/https:|Margin|Milestone|Observed|Settlement|@ /);
-  assert.deepEqual(message.keyboard.inline_keyboard[0].map(b=>[b.text,b.style]),[['FanDuel ↗️','primary'],['Tipico ↗️','success']]);
-  assert.equal(valueMessage(notify({...row,fdUrl:'https://evil.invalid/',tpUrl:'https://sports.tipico.de/event/123'})).keyboard,null);
+  assert.deepEqual(message.keyboard.inline_keyboard[0].map(b=>[b.text,b.style]),[['🔵 FanDuel ↗','primary'],['🔴 Tipico ↗','danger'],['📈 Full History',undefined]]);
+  const safe=valueMessage(notify({...row,fdUrl:'https://evil.invalid/',tpUrl:'https://sports.tipico.de/event/123'})).keyboard;
+  assert.deepEqual(safe.inline_keyboard[0].map(b=>b.text),['📈 Full History']);
 });
 
 test('A rejected photo can fall back to HTML, but transport ambiguity cannot send a duplicate',async()=>{

@@ -10,6 +10,7 @@ import {TRACKER,RESEARCH,canAccess} from "../../../../shared/projects.mjs";
 import {TrackButton} from "../performance/TrackButton.jsx";
 import "./phase2.css";
 
+const FullHistory = lazy(()=>import("./FullHistory.jsx"));
 const ModelComparison = lazy(()=>import("./ModelComparison.jsx"));
 const tabs = { feed: "Comparisons", moves: "FanDuel moves", main: "All main lines", history: "History", favorite: "Favorites", watch: "Watchlist", hidden: "Hidden", media: "Evidence", accuracy: "Accuracy", models: "Model Comparison" };
 const filters = { all:"All comparisons", different:"Different lines", equal:"Identical lines", below:"Below minimum" };
@@ -107,6 +108,9 @@ function Details({ row, board, close, uploaded, now }) {
     </div>
     {row.kind && !row.archived && <p>Detected {precise(row.firstAt)} · Last change {precise(row.changedAt)}</p>}
     {row.kind && !row.archived && !row.model && (board.mobile ? <Capture row={row} done={uploaded}/> : <p>Open this result on a smartphone to attach an original screenshot or screen recording.</p>)}
+    {row.fdGame && row.playerKey && <a href={'/tipico-phase-2?'+new URLSearchParams({
+      view:'history',game:row.fdGame,playerKey:row.playerKey,side:row.side??'both',market:'points'
+    })}>Full History · Line &amp; odds chart ↗</a>}
     <MarketHistory row={row} board={board} main={data?.timeline}>
     {data?.timeline?.length>0 && <p>Latest observed: {data.timeline.at(-1).fdLine} · Over {odds(data.timeline.at(-1).over)} · Under {odds(data.timeline.at(-1).under)}</p>}
     {error || (data?.timeline ?? data?.moves)?.map(m => <Move key={m.key} m={m} now={now}/>)}
@@ -116,7 +120,13 @@ function Details({ row, board, close, uploaded, now }) {
   </dialog>;
 }
 
-export default function Phase2({allowed,me}) {
+export default function Phase2(props) {
+  if(params.get('view')==='history' && params.has('game') && params.has('playerKey'))
+    return <Suspense fallback={<p role="status">Loading history…</p>}><FullHistory params={params}/></Suspense>;
+  return <Board {...props}/>;
+}
+
+function Board({allowed,me}) {
   const [board,setBoard] = useState(null);
   const [view,setView] = useState(Object.hasOwn(tabs,params.get("view")) ? params.get("view") : "feed");
   const [filter,setFilter]=useState("all");

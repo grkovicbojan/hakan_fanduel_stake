@@ -1,10 +1,12 @@
 import express from "express";
-import { canAccess, PHASE2 } from "../../../../shared/projects.mjs";
+import { canAccess, PHASE2, RESEARCH } from "../../../../shared/projects.mjs";
 import { route } from "../../common/http.js";
 import { pool } from "../../common/db/pool.js";
 import { activeLineSql } from "../../common/lines/store.js";
 import { mountProfiles, rosterPage } from "./profiles.js";
 import { evaluateHistory } from "./evaluate.js";
+import { mainTimeline } from "./alertHistory.js";
+import { marketTitles } from "./alertData.js";
 import { mountExperiment } from "./experiment/router.js";
 import { recentActivity, playerHistory, marketHistory, archive, freshness } from "./history.js";
 import { mountPersonal, personal, personalize, favoriteRows } from "./personal.js";
@@ -124,6 +126,21 @@ export function phase2Router(monitor, users, bots) {
       premium:premium && {rules:premium,rows:personalize(visible,premium).filter(r=>r.relevant && r.equal && !r.model && !r.hidden)},
       now: new Date(), confirmed: monitor.confirmed, admin:req.admin,mobile:mobile(req),
       channelInfo:channels, pushAllowed, destinations: req.admin ? (channels ? Object.keys(channels) : destinations()) : [], categories, publicKey: monitor.keys.publicKey });
+  }));
+  router.get("/line-history",route(async(req,res)=>{
+    const {game,player,market='points'}=req.query;
+    if (typeof game!=='string' || !/^[a-z0-9_-]{1,80}$/i.test(game) ||
+        typeof player!=='string' || !/^[a-z0-9_-]{1,120}$/i.test(player) ||
+        typeof market!=='string' || !Object.hasOwn(marketTitles,market)) return res.sendStatus(400);
+    if (market!=='points' && !canAccess(req.user,RESEARCH)) return res.sendStatus(403);
+    const timeline=await mainTimeline(game,player,market);
+    const first=timeline[0];
+    const info=first??(await pool.query(`SELECT o.player_name AS player,g.game_name AS game
+      FROM line_odds o JOIN line_games g USING(book,game_id)
+      WHERE o.book='fanduel' AND o.game_id=$1 AND o.player_key=$2 AND o.market=$3 LIMIT 1`,[game,player,market])).rows[0];
+    if(!info) return res.status(404).json({message:"No recorded market for this player and game."});
+    res.json({game:info.game,player:info.player,market:marketTitles[market],
+      timeline:timeline.map(({fdLine,over,under,changedAt,openingKnown})=>({fdLine,over,under,changedAt,openingKnown}))});
   }));
   router.get("/market-history",route(async(req,res)=>{
     const {game,player}=req.query;

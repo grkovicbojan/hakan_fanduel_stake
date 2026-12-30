@@ -311,6 +311,12 @@ test("isolated rules, below-minimum favorites, watches and odds-only history", a
   await post("fanduel",main(10.5,1.70),fd);
   const history=await json("/history?game=f010&player=dylanharper");
   assert.equal(history.moves.length,1);
+  const full=await json('/line-history?game=f010&player=dylanharper&market=points');
+  assert.equal(full.player,'Dylan Harper');
+  assert.deepEqual(full.timeline.map(o=>o.over),[1.7,1.71,1.7]);
+  assert.equal((await call('/line-history?game=f010&player=another')).status,404);
+  assert.equal((await call('/line-history?player=dylanharper')).status,400);
+  assert.equal((await call('/line-history?game=f010&player=dylanharper&market=bonus')).status,400);
   assert.deepEqual(history.timeline.map(o=>[o.oldOver ?? null,o.over,o.under]),[[null,1.7,1.8],[1.7,1.71,1.8],[1.71,1.7,1.8]]);
   const latest=(await json("/board")).activity.find(m=>m.fdGame==="f010");
   assert.deepEqual([latest.type,latest.oldOver,latest.over,latest.oldUnder],["fdodds",1.71,1.7,1.8]);

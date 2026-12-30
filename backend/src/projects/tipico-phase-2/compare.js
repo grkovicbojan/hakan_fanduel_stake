@@ -79,6 +79,9 @@ export function project(lines, confirmed = false, valueCandidates = null) {
         const hasAlt = matched?.kind==="alt" && !matched.model;
         const base = add(f,t,Boolean(hasAlt));
         if (!matched?.compatible) continue;
+        // Display metadata only: never use the reference MAIN as the price
+        // of a different target, or include it in Value update decisions.
+        matched.fdMain = {line:reference, odds:f?.odds??null, at:f?.changed_at??null};
         if (valueCandidates) valueCandidates.set(matched.bet,{...matched,key:"value:"+matched.bet});
         if (matched.kind==="main") continue;
         // Retain the original MAIN comparison. Its displayed valuation uses
@@ -123,6 +126,7 @@ export function project(lines, confirmed = false, valueCandidates = null) {
     return priceRow({
       key, kind, superseded, compatible, delayed:Boolean(base.delayed), verified: confirmed, game: base.game_name, player: base.player_name, playerKey: base.player_key,
       fdGame: f?.game_id ?? null, tpGame: t?.game_id ?? null, start: base.start_time ?? t?.start_time ?? null,
+      tpSeen:t?+new Date(t.last_seen_at):null,
       side: base.side, fdUrl: bookUrl(f), tpUrl: bookUrl(t), reference: reference ?? null,
       fdLine: f?.line ?? null, fdOdds: f?.odds ?? null, tpLine: t?.line ?? null, tpOdds: t?.odds ?? null,
       lineDiff: paired ? t.line - f.line : null, oddsDiff: paired && !model ? t.odds - f.odds : null,

@@ -1,6 +1,6 @@
 import { priceRow, defaults } from '../../../../shared/marketRules.mjs';
 import { updateDefaults, valueDecision } from '../../../../shared/valueNotifications.mjs';
-import { germanTime } from './telegramTime.js';
+import {alertData,alertText,eventButtons} from './alertData.js';
 
 // Reprice on the destination's margin. Last means a provider-accepted message,
 // not the previous observation or an attempted delivery.
@@ -18,49 +18,20 @@ export function valueAlertFor(event, group, last = null) {
   return {type:'value',row,at:event.at,last,rules};
 }
 
-const esc = s => String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 const percent = v => (v>0?'+':'')+v.toFixed(2)+'%';
 
-function eventButtons(row) {
-  const buttons=[];
-  for (const [name,raw,style] of [['FanDuel',row.fdUrl,'primary'],['Tipico',row.tpUrl,'success']]) {
-    if (!raw) continue;
-    try {
-      const url=new URL(raw);
-      if (url.protocol!=='https:' || url.username || url.password) continue;
-      if (name==='FanDuel') {
-        if (url.hostname!=='sportsbook.fanduel.com' || !url.pathname.endsWith('-'+row.fdGame)) continue;
-        url.searchParams.set('tab','player-points');
-      } else if (!/(^|\.)tipico\.(de|at|com)$/.test(url.hostname) ||
-          url.pathname.match(/\/event\/(\d+)\/?$/)?.[1]!==String(row.tpGame)) continue;
-      buttons.push({text:name+' ↗️',url:url.href,style});
-    } catch { /* Do not substitute a home page for an unavailable event. */ }
-  }
-  return buttons.length ? {inline_keyboard:[buttons]} : null;
-}
-
-export function valueMessage({row,at,last=null}) {
+export function valueMessage(event,timeline=[]) {
+  const {row,at,last=null}=event;
   const derived=!!row.model?.derived;
   const estimated=!!row.model && !derived;
   const source = derived ? 'Derived from ALT Over' : estimated ? 'Milestone estimate' : 'FanDuel '+row.kind.toUpperCase();
   const value=percent(row.value), change=last==null ? null : percent(last)+' → '+value;
   const selection=(row.side==='over'?'Over ':'Under ')+row.tpLine;
-  const fair=row.fair.toFixed(4), tipico=row.tpOdds.toFixed(2);
-  const game=row.game.replace(' @ ',' – ');
-  const player=row.player+' – '+selection+' Points';
-  const alert=germanTime(at);
-  const start=germanTime(row.start,false)?.stamp ?? 'Pending';
-  const fairLabel='Fair Odds'+(estimated?' (Estimated)':derived?' (Derived)':'');
+  const fair=row.fair.toFixed(4);
   const subject=[row.player,selection,source,change ?? value].join(' · ');
-  const text=[
-    change ? '🔄 <b>VALUE UPDATE</b>\n<b>'+change+'</b>' : '🟢 <b>'+value+' VALUE</b>',
-    '🔔 Alert · '+alert.stamp,
-    '🏀 <b>'+esc(game)+'</b>',
-    '🕒 Game start · '+start,
-    '🎯 <b>'+esc(player)+'</b>',
-    fairLabel+': <b>'+fair+'</b>',
-    'Tipico Odds: <b>'+tipico+'</b>'
-  ].join('\n');
+  const card=alertData(event,timeline);
+  const {alert,start}=card;
+  const text=alertText(card);
   // Diagnostic detail is retained only in the private delivery log.
   const [line,over,under]=row.inputs?.main ?? [];
   const snapshot=[
@@ -74,7 +45,5 @@ export function valueMessage({row,at,last=null}) {
     estimated && 'Milestones: '+row.inputs.milestones.map(([x,o])=>(x+0.5)+'+ @ '+o.toFixed(4)).join(' · '),
     row.model?.anchored && 'MAIN anchor '+line+' · Over '+over.toFixed(4)+' / Under '+under.toFixed(4)
   ].filter(Boolean).join('\n');
-  const card={value,change,game,player,alert,start,fairLabel,fair,tipico,down:last!=null && row.value<last};
-  const caption = (change ? '🔄 <b>VALUE UPDATE</b> '+change : '🟢 <b>'+value+' VALUE</b>')+' · '+esc(player);
-  return {text,subject,snapshot,card,caption,keyboard:eventButtons(row)};
+  return {text,subject,snapshot,card,keyboard:eventButtons(row)};
 }

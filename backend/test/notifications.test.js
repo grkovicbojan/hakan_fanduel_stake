@@ -34,7 +34,7 @@ async function fixture(t) {
     mock.lastBody=init.body;
     mock.method=action;
     return respond(true);
-  });
+  },async()=>[]);
   return {db,bots,mock,users:new Users(db)};
 }
 
@@ -174,9 +174,9 @@ test('Value-only Phase 2 is exclusive per subscription and independent of other 
   assert.equal(mock.sent.length,0);
   await bots.broadcastValues([change],()=>false);
   assert.equal(mock.sent.length,1);
-  assert.match(mock.sent[0].text,/\+3\.84% VALUE/);
-  assert.match(mock.sent[0].text,/Tipico Odds: <b>2\.00/);
-  assert.match(mock.sent[0].text,/Fair Odds: <b>1\.9260/);
+  assert.match(mock.sent[0].text,/^<b>\+3\.84%<\/b>\nEV <b>\+3\.84%<\/b>/);
+  assert.match(mock.sent[0].text,/Tipico MAIN: <b>12\.5<\/b> · 2\.00/);
+  assert.match(mock.sent[0].text,/Fair Odds \(MAIN\): <b>1\.9260/);
   const [entry]=await bots.history.list({project:PHASE2});
   assert.equal(entry.category,'value');
   assert.match(entry.valueSnapshot,/FanDuel MAIN Under 12\.5 @ 1\.8000/);
@@ -215,7 +215,7 @@ test('Value updates serialize per destination, survive restart and advance only 
   assert.doesNotMatch(body.get('text'),/Margin|Observed|https:|Estimated/);
   const keyboard=JSON.parse(body.get('reply_markup')).inline_keyboard;
   assert.equal(keyboard.length,1);
-  assert.deepEqual(keyboard[0].map(b=>b.style),['primary','success']);
+  assert.deepEqual(keyboard[0].map(b=>b.style),['primary','danger',undefined]);
   assert.ok(keyboard[0][0].url.includes('36468731?tab=player-points'));
   assert.ok(keyboard[0][1].url.includes('/event/736736810?'));
   await tick(2.5); await tick(2.99);
@@ -223,7 +223,7 @@ test('Value updates serialize per destination, survive restart and advance only 
   mock.fail=true;
   await assert.rejects(tick(3),/Telegram delivery failed/);
   mock.fail=false;
-  const restarted=new AccountBots(db,'owner',bots.keyFile,bots.send);
+  const restarted=new AccountBots(db,'owner',bots.keyFile,bots.send,bots.readMain);
   await tick(3.1,restarted);
   assert.equal(mock.sent.length,2);
   assert.match(mock.sent.at(-1).text,/🔄 <b>VALUE UPDATE<\/b>\n<b>\+2\.00% → \+3\.10%/);
@@ -236,9 +236,12 @@ test('Value updates serialize per destination, survive restart and advance only 
   await tick(4.5,restarted);
   assert.equal(mock.method,'sendPhoto');
   assert.ok(mock.lastBody.get('photo').size>1000);
-  assert.match(mock.lastBody.get('caption'),/VALUE UPDATE/);
+  assert.equal(mock.lastBody.has('caption'),false);
+  assert.equal(JSON.parse(mock.lastBody.get('reply_markup')).inline_keyboard[0].length,3);
+  assert.match((await restarted.history.list({status:'Accepted'}))[0].valueSnapshot,/VALUE UPDATE/);
   await tick(4.5,restarted,'over');
-  assert.doesNotMatch(mock.lastBody.get('caption'),/VALUE UPDATE/);
+  assert.equal(mock.lastBody.has('caption'),false);
+  assert.doesNotMatch((await restarted.history.list({status:'Accepted'}))[0].valueSnapshot,/VALUE UPDATE/);
   assert.equal(mock.sent.length,5);
   await assert.rejects(bots.save(slot,{...cfg,updates:{rise:-1}}),/Check the Value/);
 });

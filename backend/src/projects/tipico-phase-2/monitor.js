@@ -74,6 +74,7 @@ export class Monitor {
   games = new Map();
   pendingLive = new Set();
   valueTimers = new Set();
+  tipicoDisplay = new Map();
   queue = Promise.resolve();
   confirmed = false;
   ready = false;
@@ -127,6 +128,13 @@ export class Monitor {
 
   send(event) {
     if (this.closed(event.row)) return;
+    // Enrich FanDuel-only notices from a recent, already matched fixture.
+    // Keep these fields out of the pricing and recipient selection logic.
+    if (!event.row.kind && !event.row.status) {
+      const tp=this.tipicoDisplay.get(event.row.fdGame+':'+event.row.playerKey);
+      if(tp && tp.expires>Date.now() && tp.seen<=+event.at)
+        event={...event,row:{...event.row,tipicoDisplay:tp}};
+    }
     Promise.resolve(this.notify(event, this.keys)).catch(fail);
   }
 
@@ -199,6 +207,16 @@ export class Monitor {
     const quotes = this.notifyValues ? new Map() : null;
     const rows = project(active, this.confirmed, quotes);
     this.expiry = new Map(rows.map(r => [r.key,r.expires]));
+    this.tipicoDisplay.clear();
+    for(const r of rows) {
+      if(r.kind!=='main' || !r.compatible || !r.tpUrl || r.tpLine==null) continue;
+      const key=r.fdGame+':'+r.playerKey;
+      const info=this.tipicoDisplay.get(key)??{game:r.tpGame,url:r.tpUrl,line:r.tpLine,expires:r.expires,seen:r.tpSeen};
+      info[r.side]=r.tpOdds;
+      info.expires=Math.min(info.expires,r.expires);
+      info.seen=Math.max(info.seen,r.tpSeen);
+      this.tipicoDisplay.set(key,info);
+    }
     // Stage only Telegram Value alerts. The board, history and device
     // notifications still see every committed observation immediately.
     if (quotes) this.observeValues(quotes, initial);

@@ -214,7 +214,7 @@ export function favoriteTransitions(previous, current, at) {
       r.kind==="main" && r.tpLine!=null);
     const moved=next && next.tpLine!==old.tpLine;
     events.push({type:"favoriteStatus",at,row:{game:old.game,player:old.player,playerKey:old.playerKey,
-      fdGame:old.fdGame,fdUrl:old.fdUrl,tpUrl:old.tpUrl,start:old.start,bet:old.bet,
+      fdGame:old.fdGame,fdUrl:old.fdUrl,tpGame:old.tpGame,tpUrl:old.tpUrl,start:old.start,bet:old.bet,side:old.side,
       status:moved ? "Tipico "+old.side+" "+old.tpLine+" moved to "+next.tpLine+" · Original unavailable" :
         "Tipico "+old.side+" "+old.tpLine+" · Comparison unavailable"}});
   }

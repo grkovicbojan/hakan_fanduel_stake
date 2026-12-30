@@ -28,7 +28,7 @@ export async function sendTelegram(cfg, text, file, send = fetch, presentation) 
   }
   if (presentation?.photo) {
     data.set('photo',new Blob([presentation.photo],{type:'image/jpeg'}),'value.jpg');
-    data.set('caption',presentation.caption);
+    if (presentation.caption) data.set('caption',presentation.caption);
   } else if (file) {
     data.set("caption", text.slice(0, 1000));
     data.set("document", new Blob([file.original], { type: file.mime }), file.id + "." + file.ext);

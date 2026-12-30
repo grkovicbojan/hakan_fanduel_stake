@@ -1,4 +1,6 @@
 import { deliveryFor, recipientProfiles } from "./personal.js";
+import { historyForBatch } from './alertHistory.js';
+import { presentAlert } from './telegramPresentation.js';
 import { germanTime } from "./telegramTime.js";
 import { PHASE2 } from '../../../../shared/projects.mjs';
 import webpush from "web-push";
@@ -54,6 +56,7 @@ export async function dispatch(event, keys, sendPush = webpush.sendNotification.
   const deliveries = [];
   // Account-specific actions never go to a group.
   if (!account && !row.model && type !== "restored") {
+    const history=historyForBatch(bots?.readMain);
     const seen = new Set();
     const configured = destinations();
     const overrides = bots && configured.length ? await bots.overrides() : [];
@@ -63,10 +66,10 @@ export async function dispatch(event, keys, sendPush = webpush.sendNotification.
       const chosen = deliveryFor(event,cfg.events,{},channel==="premium");
       if (!chosen || seen.has(cfg.token+":"+cfg.chat) || expired()) continue;
       seen.add(cfg.token + ":" + cfg.chat);
-      deliveries.push(bots ? bots.sendLegacy(channel, message(chosen).text, null, chosen.type, row.player)
-        : sendTelegram(cfg, message(chosen).text));
+      deliveries.push(bots ? bots.sendLegacyAlert(cfg,channel,chosen,expired,history)
+        : presentAlert(chosen,history,expired).then(alert=>alert&&sendTelegram(cfg,alert.text,null,fetch,alert.presentation)));
     }
-    if (bots) deliveries.push(bots.broadcast(event, profiles, seen, expired));
+    if (bots) deliveries.push(bots.broadcast(event, profiles, seen, expired,history));
   }
   // Start observing these promises before waiting for the push subscription query.
   const telegramDone = Promise.allSettled(deliveries);
