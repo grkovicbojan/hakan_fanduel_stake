@@ -213,7 +213,8 @@ monitor();
 function roundSummary(r) {
   const detail = r.noSection == null ? "" :
     ", " + r.noSection + " without player section, " + r.emptySection + " empty sections, " + r.unparsed + " unparsed pages, " + (r.held ?? 0) + " held snapshots";
-  return r.pages + " of " + r.games + " games, " + r.prices + " prices, " + r.errors + " errors" + detail;
+  return r.pages + " of " + r.games + " games, " + r.prices + " prices, " + r.errors + " errors" + detail +
+    (r.listSource ? " · NBA list: " + r.listSource + (r.cached ? " · " + r.cached + (r.cached === 1 ? " saved game" : " saved games") : "") : "");
 }
 
 async function round(job, startedAt) {
@@ -225,9 +226,29 @@ async function round(job, startedAt) {
     return save(patch, message, incident);
   });
   try {
-    const list = await readWithRecovery(signal, LIST_URL, "list");
-    await update({ stage: "Uploading NBA list" });
-    const { games, playerSections, controls, roundMinutes: minutes } = await send("list", LIST_URL, list.html, signal);
+    let list;
+    try {
+      list = await readWithRecovery(signal, LIST_URL, "list");
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error.noService) throw error;
+      await update({}, "NBA list unavailable: " + error.message, true);
+      // Ask for known fixtures only after both page visits fail. Never retry
+      // a refused upload or an explicit service restriction via this path.
+      list = { html: "", scan: { mode: "nba-list", events: [] } };
+    }
+    await update({ stage: "Checking NBA schedule" });
+    const { games, playerSections, controls, roundMinutes: minutes, schedule } =
+      await send("list", LIST_URL, list.html, signal, list.scan);
+    if (schedule) {
+      summary.listSource = schedule.source;
+      summary.cached = schedule.cached;
+      const info = `NBA list: ${schedule.source} · ${schedule.structured} structured, ${schedule.rendered} rendered, ${schedule.cached} saved, ${schedule.unparsed} unreadable`;
+      if (schedule.source !== "JSON-LD" || schedule.unparsed) {
+        await update({}, info + (list.note ? " · " + list.note : ""), true);
+      }
+      if (schedule.source === "Unavailable") throw new Error("No readable NBA list or eligible saved games");
+    }
     if (!Array.isArray(games)) throw new Error("Invalid game list response");
     summary.games = games.length;
     await serial(async () => {
@@ -249,7 +270,8 @@ async function round(job, startedAt) {
         summary.prices += answer.rows;
         if (page.scan) {
           const stats = page.scan;
-          const note = "point players " + stats.initial + " → " + (answer.players ?? stats.final) +
+          const note = "point players " + stats.initial + " → " + stats.final +
+            ", accepted " + (answer.skipped ? 0 : answer.players ?? stats.final) +
             ", headers " + (stats.headers ?? 0) + ", matched " + (stats.matched ?? 0) + ", opened " + stats.opened + ", more " + stats.more + ", saved prices " + answer.rows;
           await update({}, label + ": " + note + (answer.skipped ? " · " + answer.skipped : ""), Boolean(answer.skipped));
         }
@@ -282,7 +304,7 @@ async function round(job, startedAt) {
       current = null;
       const endedAt = Date.now();
       const patch = { busySince: null, stage: null, lastRound: { ...summary, endedAt } };
-      if (!summary.errors && !summary.held) patch.lastSuccessAt = endedAt;
+      if (!summary.errors && !summary.held && !summary.cached) patch.lastSuccessAt = endedAt;
       if (lastPriceAt) patch.lastPriceAt = lastPriceAt;
       await save(patch, "Round done: " + roundSummary(summary));
     });
@@ -371,12 +393,115 @@ async function readPage(kind, timeoutMs, playerSections, expected, controls = {}
     return { ok: false, noService: true, error: "Tipico shows 'No Service': this computer must be in Germany or Austria." };
   }
   if (kind === "list") {
-    // The game list is in the page's JSON-LD (names, start times, addresses).
-    const ldJson = () => [...document.querySelectorAll('script[type="application/ld+json"]')].map((s) => s.outerHTML).join("");
-    while (Date.now() < until && !ldJson().includes("SportsEvent")) await sleep(500);
-    if (!isExpected()) return { ok: false, error: "List tab changed" };
-    const html = ldJson();
-    return html.includes("SportsEvent") ? { ok: true, html } : { ok: false, error: "no game list on the NBA page" };
+    // Only structural counts go into diagnostics. Do not record page text,
+    // cookies, account information, full HTML or the contents of the bet slip.
+    const started = Date.now();
+    const rows = new Map();
+    const clean = el => (el?.textContent || "").replace(/\s+/g, " ").trim();
+    function readRows() {
+      let header = "", links = 0, previousHour = null, rollover = 0;
+      const items = document.querySelectorAll('[data-testid="event-date-header"], a[href*="/event/"]');
+      for (const el of items) {
+        if (el.dataset.testid === "event-date-header") {
+          header = clean(el).slice(0, 50);
+          previousHour = null;
+          rollover = 0;
+          continue;
+        }
+        let url;
+        try { url = new URL(el.href, location.href); } catch { continue; }
+        if (url.origin !== location.origin || !url.pathname.startsWith(expected + "/event/")) continue;
+        const gameId = url.pathname.slice(expected.length + 7).replace(/\/$/, "");
+        if (!/^\d{1,15}$/.test(gameId)) continue;
+        links++;
+        lastLink = el;
+        const teamBox = el.querySelector('[data-gtmid="teamNames"],[data-testid="teamNames"]');
+        const names = [...teamBox?.querySelectorAll("span") ?? []]
+          .filter(s => !s.querySelector("span")).map(clean).filter(Boolean);
+        const label = el.getAttribute("aria-label")?.match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s+event)?$/i);
+        const [home, away] = names.length === 2 ? names : label?.slice(1) ?? [];
+        if (!home || !away || home.length > 80 || away.length > 80) continue;
+        const clock = clean(el.querySelector('[data-gtmid="dateTime"],[data-testid="dateTime"],time'));
+        const live = Boolean(el.querySelector('[data-testid="live-indicator"],[data-status="live"]')) ||
+          /^(?:[1-4]\s*\/\s*4|live\b|[1-4]Q\b|OT\b)/i.test(clock);
+        const row = { gameId, home, away, live };
+        const iso = el.querySelector("time[datetime]")?.getAttribute("datetime");
+        const hm = clock.match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
+        // A date group can end at midnight (e.g. 22:30 then 00:00).
+        // Require an observed evening-to-night transition in that same group;
+        // never move an isolated past clock forward merely because it is past.
+        if (hm && !live && header) {
+          if (previousHour >= 18 && +hm[1] < 6) rollover = 1;
+          previousHour = +hm[1];
+        }
+        if (iso && /^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/i.test(iso) && Number.isFinite(Date.parse(iso))) {
+          row.startTime = new Date(iso).toISOString();
+        } else if (hm && header) {
+          // The clock is displayed in the browser's local time, not the server's.
+          const local = new Date();
+          local.setHours(+hm[1], +hm[2], 0, 0);
+          const date = header.match(/\b(\d{1,2})\.(\d{1,2})\.(\d{4})?(?!\d)/);
+          if (date) {
+            const year = +date[3] || local.getFullYear() + (local.getMonth() === 11 && +date[2] === 1 ? 1 : 0);
+            local.setFullYear(year, +date[2]-1, +date[1]);
+            if (local.getDate() === +date[1] && local.getMonth() === +date[2]-1) {
+              local.setDate(local.getDate()+rollover);
+              row.startTime = local.toISOString();
+            }
+          } else {
+            local.setDate(local.getDate()+rollover);
+            // The server matches the source language labels at the input boundary.
+            row.day = header.match(/^[a-z]{3,10}\b/i)?.[0].toLowerCase();
+            row.today = local.toISOString();
+            local.setDate(local.getDate()+1);
+            row.tomorrow = local.toISOString();
+          }
+        }
+        if (!rows.get(gameId)?.live && (live || row.startTime || row.day || !rows.has(gameId))) rows.set(gameId,row);
+      }
+      return links;
+    }
+    let previous = "", stable = 0, links = 0, scripts = [], html = "", lastLink, scrolledTo;
+    for (;;) {
+      if (!isExpected()) return { ok: false, error: "List tab changed" };
+      if (/no service/i.test(document.title) || document.querySelector('[data-testid="access-denied"]')) {
+        return { ok:false, noService:true, error:"NBA list: service unavailable or access verification required" };
+      }
+      scripts = [...document.querySelectorAll('script[type="application/ld+json"]')];
+      const candidates = scripts.filter(s => s.textContent.includes("SportsEvent"));
+      html = candidates.map(s => s.outerHTML).join("");
+      // An incomplete or unrelated structured block can arrive before the NBA rows.
+      const ready = candidates.some(script => {
+        try {
+          const data = JSON.parse(script.textContent);
+          const events = Array.isArray(data) ? data : data?.["@graph"] ?? [data];
+          return Array.isArray(events) && events.some(e => e?.["@type"] === "SportsEvent" &&
+            (!e.about || /basketball/i.test(e.about)) && e.homeTeam && e.awayTeam && /\/event\/\d+/.test(e.url));
+        } catch { return false; }
+      });
+      links = readRows();
+      // Reveal virtualized rows without clicking links. Keep fixtures that
+      // leave the viewport as the list grows.
+      if (!ready && lastLink && scrolledTo !== lastLink.href) {
+        scrolledTo = lastLink.href;
+        lastLink.scrollIntoView?.({ block:"end" });
+      }
+      const signature = JSON.stringify([...rows.values()]);
+      stable = signature === previous ? stable + 1 : 0;
+      previous = signature;
+      if (ready || Date.now() >= until || (rows.size && stable >= 3 && Date.now()-started >= 3500)) break;
+      await sleep(500);
+    }
+    const busy = document.querySelectorAll('[aria-busy="true"],[data-testid*="skeleton" i]').length;
+    const detail = `${scripts.length} JSON-LD scripts, ${links} NBA links, ${rows.size} rendered games, ${busy} loading indicators, ${document.readyState}, ${Date.now()-started} ms`;
+    if (!html && !rows.size) {
+      const challenge = document.querySelector('iframe[src*="captcha"]');
+      if (challenge?.getBoundingClientRect().height > 100) {
+        return { ok:false, noService:true, error:"NBA list requires verification: " + detail };
+      }
+      return { ok:false, error:"No game list on the NBA page: " + detail };
+    }
+    return { ok:true, html, scan:{ mode:"nba-list", events:[...rows.values()].slice(0,100) }, note:detail };
   }
   // The page may start with every accordion closed. Discover the controls
   // before requiring an odds row, and never click an outcome or a bet slip.
@@ -430,6 +555,7 @@ async function readPage(kind, timeoutMs, playerSections, expected, controls = {}
 
   while (Date.now() < until) {
     if (!isExpected()) return { ok: false, error: "Game tab changed" };
+    if (/no service/i.test(document.title)) return { ok:false, noService:true, error:"Tipico shows 'No Service' on the game page" };
     const all = groups();
     const selected = candidates(all);
     scan.headers=all.length;
@@ -553,7 +679,7 @@ async function readPage(kind, timeoutMs, playerSections, expected, controls = {}
     await sleep(350);
   }
   if (!isExpected()) return { ok: false, error: "Game tab changed" };
-  if (!foundMarkets) return { ok: false, error: "No markets loaded on the game page" };
+  if (!foundMarkets) return { ok: false, error: `No markets loaded on the game page: ${scan.headers ?? 0} headers, ${scan.rows ?? 0} rows, ${scan.busy ?? 0} loading, ${Date.now()-started} ms` };
   if (!snapshots.size && first) return { ok: true, html: "", scan, note: "No player markets detected" };
   const captured = [...snapshots.values()].map(snapshot => snapshot.node);
   scan.final = countPlayers(captured);

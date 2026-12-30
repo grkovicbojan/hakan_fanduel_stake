@@ -1,3 +1,13 @@
+.extension-admin .website-card-head { flex-wrap:wrap }
+.extension-admin .website-card { overflow-wrap:anywhere }
+.extension-admin .website-card select { min-width:0; max-width:100% }
+.extension-admin .row { flex-wrap:wrap }
+.extension-admin .badge { white-space:normal }
+@media (max-width:520px) {
+  .extension-admin .website-card-head { gap:6px }
+  .extension-admin .website-card-head > b { width:100% }
+}
+
 /* source code on the Extension page */
 section > pre {
   margin: 0;

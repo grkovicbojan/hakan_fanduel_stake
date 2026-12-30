@@ -40,8 +40,8 @@ export function MarketHistory({row, board, main, children}) {
           const url=market==="alt" && r.odds ? playerUrl({...row,kind:"alt",model:null,side:r.side,fdLine:r.line,fdOdds:r.odds}) : null;
           return <div className="p2-market-event" key={r.id}>
             <b>{url ? <a href={url} target="_blank" rel="noreferrer">{selectionLabel(r)} ↗</a> : selectionLabel(r)}</b>
-            <span>{r.previous!=null && odds(r.previous)+" → "}{r.odds==null?"Withdrawn":odds(r.odds)}
-              {r.event==="new"?" · First seen":r.event==="back"?" · Returned":""}</span>
+            <span>{r.previous!=null && odds(r.previous)+" → "}{r.event==="suspended"?"Paused":r.odds==null?"Withdrawn":odds(r.odds)}
+              {r.event==="new"?" · First seen":r.event==="back"?" · Returned":r.event==="resumed"?" · Resumed":""}</span>
             <small>{precise(r.at)}</small>
           </div>;
         })}

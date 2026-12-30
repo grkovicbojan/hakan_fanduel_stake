@@ -42,7 +42,7 @@ async function schedules() {
         OR (excluded.monitored AND NOT p2_games.monitored)
         OR excluded.live_at IS NOT NULL OR excluded.pre_until IS DISTINCT FROM p2_games.pre_until)
       AND p2_games.live_at IS NULL AND (p2_games.starts IS NULL OR p2_games.starts > now() OR excluded.pre_until>now() OR excluded.live_at IS NOT NULL)`);
-  return new Map((await pool.query(`SELECT g.game_id,g.teams_key,(p.starts<=now() AND p.pre_until>now()) AS delayed,CASE WHEN p.starts<=now() AND p.pre_until>now() THEN p.pre_until ELSE p.starts END AS starts,p.live_at FROM line_games g
+  return new Map((await pool.query(`SELECT g.game_id,g.teams_key,g.game_name,g.fd_state,(p.starts<=now() AND p.pre_until>now()) AS delayed,CASE WHEN p.starts<=now() AND p.pre_until>now() THEN p.pre_until ELSE p.starts END AS starts,p.live_at FROM line_games g
     JOIN p2_games p ON g.game_id=p.game_id WHERE g.book='fanduel' AND g.last_seen_at > now()-interval '10 minutes'`))
     .rows.map(g => [g.game_id, g]));
 }
@@ -192,6 +192,7 @@ export class Monitor {
   }
 
   async refresh(initial = false) {
+    const previousGames = this.games;
     this.games = await schedules();
     const closedTeams = new Set([...this.games.values()].filter(g => g.live_at || passed(g.starts)).map(g => g.teams_key));
     const active = (await activeLines()).filter(row => {
@@ -205,7 +206,7 @@ export class Monitor {
         [...this.games.values()].some(g => g.teams_key === row.teams_key && !g.live_at && !passed(g.starts)));
     });
     const quotes = this.notifyValues ? new Map() : null;
-    const rows = project(active, this.confirmed, quotes);
+    const rows = project(active, this.confirmed, quotes, this.games);
     this.expiry = new Map(rows.map(r => [r.key,r.expires]));
     this.tipicoDisplay.clear();
     for(const r of rows) {
@@ -220,7 +221,7 @@ export class Monitor {
     // Stage only Telegram Value alerts. The board, history and device
     // notifications still see every committed observation immediately.
     if (quotes) this.observeValues(quotes, initial);
-    await this.save(rows, active, initial);
+    await this.save(rows, active, initial, previousGames);
   }
 
   observeValues(quotes, initial) {
@@ -232,13 +233,17 @@ export class Monitor {
     // An unchanged scan refreshes expiry without restarting the quiet period.
     for (const [bet,row] of quotes) {
       const prior = this.valueQuotes.get(bet);
-      if (!initial && prior && !differs(row,prior.row,valueInputs)) {
+      const state = this.games.get(row.fdGame)?.fd_state;
+      // An incomplete roster or a simultaneous group suspension is not a
+      // second observation. Only release the newest version on confirmation.
+      const waiting = !!state?.holding || state?.verify != null;
+      if (!initial && prior && !differs(row,prior.row,valueInputs) && !(prior.waiting && !waiting)) {
         prior.row = row;
         current.set(bet,prior);
       } else {
-        const version = {row,at};
+        const version = {row,at,waiting};
         current.set(bet,version);
-        if (!initial) batch.set(bet,version);
+        if (!initial && !waiting) batch.set(bet,version);
       }
     }
     this.valueQuotes = current;
@@ -259,7 +264,8 @@ export class Monitor {
     // including while an earlier card is rendering or waiting for delivery.
     const expired = row => {
       const latest = this.valueQuotes.get(row.bet);
-      return !latest || latest !== batch.get(row.bet) || this.closed(latest.row);
+      const state = this.games.get(row.fdGame)?.fd_state;
+      return !latest || latest !== batch.get(row.bet) || state?.holding || state?.verify != null || this.closed(latest.row);
     };
     const changes = [];
     for (const {row,at} of batch.values()) if (!expired(row)) changes.push({row,at});
@@ -267,7 +273,7 @@ export class Monitor {
     if (changes.length) Promise.resolve(this.notifyValues(changes,expired)).catch(fail);
   }
 
-  async save(rows, active, initial) {
+  async save(rows, active, initial, previousGames) {
     const at = new Date();
     const current = new Map(rows.map(r => [r.key, r]));
     const old = new Map((await pool.query("SELECT * FROM p2_results WHERE active OR key=ANY($1::text[])", [[...current.keys()]]))
@@ -282,15 +288,17 @@ export class Monitor {
       const switched = prior && (Boolean(prior.superseded)!==row.superseded || prior.estimateKey!==row.estimateKey);
       const fresh = !prev?.active || (prior?.superseded && !row.superseded);
       const update = changed || fresh;
+      const unchangedResume = prev && !prev.active && !changed &&
+        previousGames?.get(row.fdGame)?.fd_state?.paused?.some(p => p.playerKey===row.playerKey && p.side===row.side);
       const actualAlt = row.kind === "alt" && !row.model && (fresh || prior?.model);
       if (changed && !initial) restore.push(row.key);
       if (row.fdGame && row.tpGame && !row.model && !row.estimateKey && !row.superseded &&
-          (row.equal || row.relevant) && update && !initial) {
+          (row.equal || row.relevant) && update && !initial && !unchangedResume) {
         const type = actualAlt ? "alt" : fresh ? "new" : line ? "line" : "odds";
         events.push({type,row,at,prior:prev?.active ? prior : null,also:line && odds ? ["odds"] : []});
       }
       const inputsChanged = row.model && prior && differs(row,prior,r=>r.inputs);
-      if (row.model && update && !initial) {
+      if (row.model && update && !initial && !unchangedResume) {
         events.push({type:"forecast",row,at,prior:prev?.active ? prior : null,
           also:[...(line ? ["line"] : []),...(odds ? ["odds"] : [])]});
       }

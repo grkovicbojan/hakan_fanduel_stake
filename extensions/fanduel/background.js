@@ -1173,6 +1173,10 @@ async function scrapeSubWebsite(task) {
     row.anchorScrapeMs = Date.now();
     row.lastScrapedAt = new Date().toISOString();
   }
+  if (!html) {
+    console.warn("FanDuel market list not ready; waiting for the next scan.");
+    return;
+  }
   await postScrape("S", sub, html);
   if (state.running && !html.includes('data-phase2-live="true"')) void readSupplement(sub);
 

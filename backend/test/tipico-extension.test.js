@@ -346,3 +346,79 @@ test("held snapshots are reported separately and never counted as saved prices",
   await w.alarm("remote-heartbeat");
   assert.equal(tipicoHealth({...w.calls.at(-1),online:true},w.env.Date.now())[1],"Incomplete snapshots held");
 });
+
+test("a missing list after two reads still checks saved fixtures and reports actual price freshness", async () => {
+  const w = await worker();
+  const original = w.chrome.scripting.executeScript;
+  let attempts = 0;
+  w.chrome.scripting.executeScript = p => {
+    if (p.args[0] !== "list") return original(p);
+    attempts++;
+    return [{ result:{ok:false,error:"No game list on the NBA page: 0 JSON-LD scripts, 0 NBA links"} }];
+  };
+  w.env.respond = (url,init) => JSON.parse(init.body).kind === "list"
+    ? response({ games:[{name:"A vs B",url:gameUrl}], schedule:{source:"Saved games",cached:1,structured:0,rendered:0,unparsed:0} })
+    : w.normal(url,init);
+  await w.alarm("tipico-round");
+  await w.tick(3500);
+  assert.equal(attempts,2);
+  assert.deepEqual(w.calls.map(c=>c.kind),["list","game"]);
+  assert.equal(w.calls[0].scan.mode,"nba-list");
+  assert.equal(w.calls[0].html,"");
+  assert.equal(w.local.state.lastRound.prices,6);
+  assert.ok(w.local.state.lastPriceAt);
+  assert.equal(w.local.state.lastSuccessAt,undefined);
+  await w.alarm("remote-heartbeat");
+  const beat = w.calls.at(-1);
+  assert.match(beat.summary,/1 saved game\b/);
+  assert.equal(tipicoHealth({...beat,online:true},w.env.Date.now())[1],"Using saved games");
+  assert.ok(beat.log.some(l=>l.includes("0 NBA links")));
+});
+
+test("rendered NBA rows work without scripts, retain live state and never expose unrelated page text", async () => {
+  const w = await worker({running:false});
+  const path = new URL(listUrl).pathname;
+  w.env.location = new URL(listUrl);
+  const link = (href,clock) => ({ href, dataset:{}, getAttribute:()=>"Detroit Pistons vs Boston Celtics event",
+    querySelector:s=>s.includes("dateTime") ? {textContent:clock} : null });
+  const rows = [{dataset:{testid:"event-date-header"},textContent:"Tomorrow, December 23"},
+    link(gameUrl,"02:30"),link(gameUrl,"02:30"),link(gameUrl.replace("123","124"),"2/4"),
+    link(gameUrl.replace("nba/","other/"),"01:30"),link(gameUrl.replace("sports.tipico.de","example.org"),"01:20")];
+  w.env.document = {title:"Basketball",readyState:"complete",body:{innerText:"private customer text"},
+    querySelector:()=>null, querySelectorAll:q=>q.includes("event-date-header") ? rows : []};
+  const pending = w.ctx.readPage("list",25000,"player",path);
+  await w.tick(4000);
+  const data = await pending;
+  assert.equal(data.ok,true);
+  assert.equal(data.html,"");
+  assert.equal(data.scan.events.length,2);
+  const [first,live] = data.scan.events;
+  assert.deepEqual([first.gameId,first.home,first.away,first.day],["123","Detroit Pistons","Boston Celtics","tomorrow"]);
+  assert.equal(new Date(first.tomorrow).getHours(),2);
+  assert.equal(live.live,true);
+  assert.doesNotMatch(JSON.stringify(data),/private customer/);
+  rows.length=0;
+  const empty = await w.ctx.readPage("list",0,"player",path);
+  assert.equal(empty.ok,false);
+  assert.match(empty.error,/0 JSON-LD scripts, 0 NBA links/);
+  w.env.document.querySelector=()=>({});
+  assert.equal((await w.ctx.readPage("list",0,"player",path)).noService,true);
+});
+
+test("midnight following an evening game belongs to the next day, without moving isolated past times", async () => {
+  const w = await worker({running:false});
+  w.env.location = new URL(listUrl);
+  const header = textContent => ({ dataset:{testid:"event-date-header"}, textContent });
+  const link = (id,clock) => ({ href:gameUrl.replace("123",id), dataset:{},
+    getAttribute:()=> "Detroit Pistons vs Boston Celtics event",
+    querySelector:s=>s.includes("dateTime") ? {textContent:clock} : null });
+  const items = [header("Today"),link("120","00:00"),link("121","22:30"),link("122","00:00"),
+    header("Tomorrow"),link("123","01:00"),header("30.12.2026"),link("124","23:30"),link("125","00:00")];
+  w.env.document = {title:"NBA",querySelector:()=>null,querySelectorAll:s=>s.includes("event-date-header") ? items : []};
+  const {scan} = await w.ctx.readPage("list",0,"player",w.env.location.pathname);
+  const [early,evening,midnight,next,absolute,absoluteNext] = scan.events;
+  assert.ok(Date.parse(early.today)<Date.parse(evening.today));
+  assert.equal(Date.parse(midnight.today)-Date.parse(evening.today),90*60000);
+  assert.equal(Date.parse(next.tomorrow)-Date.parse(midnight.today),60*60000);
+  assert.equal(Date.parse(absoluteNext.startTime)-Date.parse(absolute.startTime),30*60000);
+});

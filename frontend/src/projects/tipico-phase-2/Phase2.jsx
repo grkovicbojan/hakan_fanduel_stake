@@ -215,6 +215,8 @@ function Board({allowed,me}) {
   const hidePlayer=(playerKey,hidden)=>mutate("/player-visibility",{playerKey,hidden});
   const hiddenPlayers = (board.hiddenPlayers ?? []).map(p=>({key:"player:"+p.player_key, playerKey:p.player_key,player:p.player,hiddenPlayer:true}));
   const count = k => new Set(rows.filter(r => r.kind === "main" && r[k]).map(r => r[k]+":"+r.playerKey)).size;
+  const paused = (board.paused ?? []).filter(r=>r.expires>now);
+  const pausedMatches = paused.filter(r=>match(r,query));
   const moves = board.moves.filter(active);
   const toggle = r=>mutate("/watch",{action:board.watch.some(w=>w.player_key===r.playerKey)?"remove":"add",playerKey:r.playerKey});
   const star = r=>mutate("/favorites",{action:board.favorites.some(f=>f.bet===r.bet)?"remove":"add",bet:r.bet,key:r.key,changedAt:r.changedAt});
@@ -252,6 +254,8 @@ function Board({allowed,me}) {
     {error && <p className="p2-red" role="alert">Refresh failed · {error}</p>}
     {settings && <Settings board={board} reload={load}/>}
     <Health data={board.health} now={now}/>
+    {paused.length>0 && view!=="main" && <button type="button" className="p2-paused-link"
+      onClick={()=>{setQuery(""); setView("main");}}>FanDuel · Paused markets ({paused.length}) · View details</button>}
     <div className="p2-summary">
       <div><small>FanDuel players</small><strong>{count("fdGame")}</strong></div>
       <div><small>Tipico players</small><strong>{count("tpGame")}</strong></div>
@@ -288,6 +292,13 @@ function Board({allowed,me}) {
         "Lower: Over. Higher: Under. Posted and estimated values: minimum +"+board.rules.minimum+"% · Margin "+board.rules.margin+"%. "}
       Δ compares original MAIN lines. Estimates use the exact Tipico line.
     </div>}
+    {view === "main" && pausedMatches.length > 0 && <details className="p2-paused" open>
+      <summary>FanDuel · Temporarily unavailable ({pausedMatches.length})</summary>
+      <p>FanDuel lists these players without a price on the indicated side. Paused prices are excluded from comparisons and alerts.</p>
+      {pausedMatches.map(r=><div key={r.fdGame+":"+r.playerKey}>
+        <strong>{r.player}</strong> · {r.side} · {r.game}
+      </div>)}
+    </details>}
     {view === "moves" && <p>Recent observed publications, line moves and odds changes, newest first. Open History for the full sequence.</p>}
     {view === "history" && <p>Last recorded main line per player and game. Open History for the complete pre-match sequence.</p>}
     {view === "media" && <p>Private originals linked to your quotes. Use Details on a smartphone to add evidence.</p>}
@@ -298,7 +309,7 @@ function Board({allowed,me}) {
         <ModelComparison key={String(canAccess(me,RESEARCH))} admin={board.admin} account={me.name} extended={canAccess(me,RESEARCH)}/>
       </Suspense>}
       {view==="history" && archiveBusy && <p role="status" className="p2-empty">Loading history…</p>}
-      {view!=="accuracy" && view!=="models" && !(view==="history" && archiveBusy) && !items.length && <div className="p2-empty">{query ? "No matches for this search." : "No " + (allTabs[view] || view).toLowerCase() + " to show."}
+      {view!=="accuracy" && view!=="models" && !(view==="history" && archiveBusy) && !items.length && !(view==="main" && pausedMatches.length) && <div className="p2-empty">{query ? "No matches for this search." : "No " + (allTabs[view] || view).toLowerCase() + " to show."}
         {view === "feed" && !query && <p>Check All main lines for unpaired prices. FanDuel moves do not require Tipico.</p>}</div>}
       {view === "media" ? <Evidence board={board} files={items.slice(0,limit)}/> : items.slice(0,limit).map(r =>
         r.hiddenPlayer ? <div className="p2-line p2-item" key={r.key}><strong>{r.player}</strong>

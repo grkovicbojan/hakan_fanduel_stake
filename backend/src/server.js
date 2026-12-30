@@ -17,6 +17,7 @@ import { startGameClock } from "./common/lines/gameClock.js";
 import { ensureLineSchema } from './common/lines/store.js';
 import { createCollectorApp } from './common/collectors/app.js';
 import { createExtensionRouter, ensureExtensionSchema } from './common/extensions/router.js';
+import { collectorWatch } from './common/extensions/tipicoWatch.js';
 import { mountSite } from './common/site.js';
 import { ALL_PAGES, Users } from './common/users.js';
 import { createBetBurger } from './projects/betburger/index.js';
@@ -55,6 +56,7 @@ export async function createApp({ config, db, fetchImpl, telegramFetch, monitor,
     (event, keys) => dispatch(event, keys, undefined, pushDevices, bots),
     (changes, expired) => bots.broadcastValues(changes, expired)
   );
+  const watch = collectorWatch(() => ({ admin, keys:phase2.keys, pushDevices, history:bots.history }));
   const betburger = await createBetBurger({ config, db, fetchImpl });
   const app = express();
   app.disable('x-powered-by');
@@ -84,7 +86,7 @@ export async function createApp({ config, db, fetchImpl, telegramFetch, monitor,
   });
 
   app.use('/api/performance',express.json({limit:'64kb'}),performanceRouter());
-  app.use('/api', express.json({ limit: '100kb' }), accountRouter({ users, config, bots }), betburger.router);
+  app.use('/api', express.json({ limit: '100kb' }), accountRouter({ users, config, bots, collectorNotice:watch.notice }), betburger.router);
   app.use('/fanduel-api', express.json({ limit: '2mb' }));
   app.use('/fanduel-api/ext', createExtensionRouter());
   app.use('/fanduel-api/lines/phase-2', phase2Router(phase2, users, bots));
@@ -97,14 +99,14 @@ export async function createApp({ config, db, fetchImpl, telegramFetch, monitor,
     logger.error('Request failed', { method: req.method, path: req.path, error: err.type === 'entity.parse.failed' ? 'Invalid JSON' : err.message });
     res.status(err.status ?? 500).json({ error: 'Request failed' });
   });
-  return { app, alerts:new ProjectAlerts(bots), collectors: createCollectorApp(sportsbookIngest(queue)), queue, phase2, pushAccess, pushDevices, betburger,
+  return { app, watch, alerts:new ProjectAlerts(bots), collectors: createCollectorApp(sportsbookIngest(queue)), queue, phase2, pushAccess, pushDevices, betburger,
     store: betburger.store, poller: betburger.poller, clock: betburger.clock };
 }
 
 export async function startServer(config = loadConfig()) {
   if (!isLoopback(config.host) && !config.login) throw Error('Set ADMIN_USER and ADMIN_PASSWORD before listening publicly.');
   const db = await openDb(config.databaseUrl, config.dbSchema);
-  const { app, collectors, queue, phase2, betburger, alerts } = await createApp({ config, db });
+  const { app, collectors, queue, phase2, betburger, alerts, watch } = await createApp({ config, db });
   const intake = collectors.listen(env.backendPort, env.backendHost);
   await once(intake, 'listening');
   const portal = app.listen(config.port, config.host);
@@ -126,7 +128,10 @@ export async function startServer(config = loadConfig()) {
     });
   };
   run('Shared line tables', ensureLineSchema);
-  run('Extension status', ensureExtensionSchema);
+  run('Extension status', async () => {
+    await ensureExtensionSchema();
+    if (!stopping && !config.mock) watch.start();
+  });
   run('Phase 2 monitor', () => phase2.start());
   let stopStudy;
   run('Performance Tracker',async()=>{
@@ -145,7 +150,7 @@ export async function startServer(config = loadConfig()) {
     }
     await stopClock?.();
     await stopStudy?.();
-    await Promise.all([alerts.stop(), phase2.stop(), stopWorkers(), betburger.stop()]);
+    await Promise.all([watch.stop(), alerts.stop(), phase2.stop(), stopWorkers(), betburger.stop()]);
     await Promise.all([pool.end(), db.end()]);
   };
   return { portal, intake, stop };

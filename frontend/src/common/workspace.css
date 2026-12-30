@@ -1,3 +1,8 @@
+.ws-collector-warning {
+  padding:12px clamp(16px,3.5vw,56px); background:#fff5e5; color:#873707;
+  font:14px/1.5 system-ui,sans-serif; border-bottom:1px solid #fad293;
+}
+.ws-collector-warning a {color:inherit; font-weight:600; text-decoration:underline}
 .ws-header {
   display:flex; flex-flow:row wrap; align-items:center; justify-content:flex-start;
   gap:12px 20px; min-height:66px; padding:12px clamp(16px,3.5vw,56px);

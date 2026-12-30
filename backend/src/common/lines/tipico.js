@@ -58,9 +58,9 @@ export function parseTipicoGameList(html, pageUrl = "https://sports.tipico.de/de
       }
       if (e.about && !/basketball/i.test(e.about)) continue; // the NBA page sometimes lists a football game too
       const gameId = tipicoGameId(e.url);
-      const home = String(e.homeTeam ?? "").trim();
-      const away = String(e.awayTeam ?? "").trim();
-      if (!gameId || !home || !away) { stats.unparsed++; continue; }
+      const home = String(e.homeTeam?.name ?? e.homeTeam ?? "").trim();
+      const away = String(e.awayTeam?.name ?? e.awayTeam ?? "").trim();
+      if (!gameId || !home || !away || home === away || [home,away].includes("[object Object]")) { stats.unparsed++; continue; }
       if (games.has(gameId)) continue;
       const start = new Date(e.startDate);
       games.set(gameId, {
@@ -75,6 +75,26 @@ export function parseTipicoGameList(html, pageUrl = "https://sports.tipico.de/de
     }
   }
   return [...games.values()];
+}
+
+// Accept only NBA row fields, never a navigation URL supplied by the page.
+// Unknown times require a previously verified fixture with both teams matching.
+export function renderedFixture(row, known, at) {
+  const { gameId, live, home, away } = row ?? {};
+  const team = name => typeof name === "string" && /^[\p{L}\p{M}\d .&'’-]{2,80}$/u.test(name);
+  if (typeof gameId !== "string" || !/^\d{1,15}$/.test(gameId) || !team(home) || !team(away) || home === away) return null;
+  const key = teamsKey(home,away);
+  if (known && key !== known.teams_key) return null;
+  const day = row.day === source.today || row.day === "today" ? row.today :
+    row.day === source.tomorrow || row.day === "tomorrow" ? row.tomorrow : null;
+  const date = row.startTime || day;
+  const time = typeof date === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(date) ? Date.parse(date) : NaN;
+  const valid = Number.isFinite(time) && time >= +at - 86400000 && time <= +at + 7*86400000;
+  // A rendered clock must never move a known game past its original cutoff.
+  const startTime = known?.start_time?.toISOString() ?? (valid ? new Date(time).toISOString() : null);
+  if (!startTime && live !== true) return null;
+  return { gameId, home, away, teamsKey:key, gameName:`${away} @ ${home}`, startTime, live:live === true,
+    url:`https://sports.tipico.de/de/alle/basketball/usa/nba/event/${gameId}?t=match&eventPanelMode=2` };
 }
 
 const ODDS_ROW = 'data-testid="odds-row"';

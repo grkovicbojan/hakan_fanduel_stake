@@ -19,7 +19,7 @@ export default function Extension() {
   }, []);
 
   return (
-    <section>
+    <section className="extension-admin">
       <RemoteControl />
       <h2 style={{ marginTop: 32 }}>Download</h2>
       <p className="muted">
@@ -134,8 +134,8 @@ function RemoteControl() {
     <>
       <h2>Browser extensions</h2>
       <p className="muted">
-        Start and stop each extension here. An extension checks for your command every 30 seconds. Chrome must be open
-        on that computer. Only the admin can see this page.
+        Keep Chrome open. Extensions check for commands every 30 seconds.
+        A 10-minute Tipico outage triggers an admin warning. Admin devices with Phase 2 push enabled also get outage and recovery alerts.
       </p>
       {error && <p className="error-text">{error}</p>}
       {/* One box per extension, always shown; one more for every extra computer it is installed on. */}
@@ -215,6 +215,13 @@ function ClientCard({ client: c, list, urls, nowMs, reload }) {
           Address: <code>{c.url}</code>
         </p>
       )}
+      {health === "Using saved games" && <p className="banner warn">
+        The NBA list is incomplete. Previously listed games are checked again until kickoff, for up to 24 hours.
+        Only fresh player pages can update prices.
+      </p>}
+      {health === "NBA list unavailable" && <p className="banner warn">
+        No readable game list or eligible saved games. Open the log for the latest page checks.
+      </p>}
       {health === "No player sections found" && <p className="banner warn">
         Game pages loaded, but no player section was detected. It may not be published or the page layout may have changed.
         No new prices were saved. Open the event and check the player section.
@@ -222,7 +229,7 @@ function ClientCard({ client: c, list, urls, nowMs, reload }) {
       {health === "Incomplete snapshots held" && <p className="banner warn">
         Incomplete scans were not used to replace previous prices. Open the log for details.
       </p>}
-      {status && <p className="muted">Latest server list · {ago(list.checkedAt,nowMs)} · {status.detail}</p>}
+      {status && <p className="muted">Last list check · {ago(list.checkedAt,nowMs)} · {status.detail}</p>}
       {c.summary && <p className="muted">{c.summary}</p>}
       <div className="row">
         {sportsbook && (

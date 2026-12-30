@@ -92,3 +92,59 @@ test("start and stop: sent once, done when the extension reports it", async () =
   assert.equal((await call("DELETE", `/clients/${TIP}`)).status, 200);
   assert.deepEqual((await clients()).clients.map((c) => c.clientId), [SB]);
 });
+
+test("collector watchdog warns once, survives restarts, ignores a live-only slate and respects Stop",async()=>{
+  const { checkCollector, collectionIssue } = await import("../../src/common/extensions/tipicoWatch.js");
+  await pool.query("TRUNCATE ext_clients");
+  const report = (time,status) => beat(TIP,"tipico",{running:true,summary:"Last round "+time.toISOString()+": "+status});
+  const bad = "2 of 2 games, 16 prices, 0 errors · NBA list: Saved games · 2 saved games";
+  const start = new Date();
+  await report(start,bad);
+  const first = (await pool.query("SELECT round_seen_at FROM ext_clients WHERE client_id=$1",[TIP])).rows[0].round_seen_at;
+  const at = minutes => new Date(+first+minutes*60000);
+  await report(start,bad+" · Now: Reading");
+  assert.deepEqual((await pool.query("SELECT round_seen_at FROM ext_clients WHERE client_id=$1",[TIP])).rows[0].round_seen_at,first);
+  assert.deepEqual(await checkCollector(at(0)),{notice:null,changed:false});
+  const tick = async (minute,round) => {
+    await pool.query("UPDATE ext_clients SET last_seen_at=$1,round_seen_at=$2 WHERE client_id=$3",[at(minute),at(round),TIP]);
+    return checkCollector(at(minute));
+  };
+  assert.equal((await tick(9,5)).changed,false);
+  const alert=await tick(10,10);
+  assert.equal(alert.changed,true);
+  assert.match(alert.notice.reason,/saved fixtures/);
+  await ensureExtensionSchema();
+  assert.deepEqual(await tick(15,15),{notice:alert.notice,changed:false});
+  await report(at(16),"0 of 0 games, 0 prices, 0 errors · NBA list: JSON-LD");
+  assert.deepEqual(await tick(16,16),{notice:null,changed:true});
+  assert.deepEqual(await tick(17,16),{notice:null,changed:false});
+  assert.match((await checkCollector(at(27))).notice.reason,/heartbeat/);
+  await beat(TIP,"tipico",{running:false});
+  assert.deepEqual(await checkCollector(at(28)),{notice:null,changed:false});
+  const client={running:true,last_seen_at:at(30),round_seen_at:at(19),summary:"No round yet"};
+  assert.match(collectionIssue([client],at(30)).reason,/completed/);
+  assert.equal(collectionIssue([client,{...client,round_seen_at:at(30),summary:"Last round "+at(30).toISOString()+": 1 of 1 games, 2 prices, 0 errors"}],at(30)),null);
+});
+
+test("operational pushes go to permitted admin sessions only, with no Telegram delivery",async()=>{
+  const { notifyAdmin } = await import("../../src/common/extensions/tipicoWatch.js");
+  await pool.query("CREATE TABLE IF NOT EXISTS p2_push(endpoint text PRIMARY KEY,account text NOT NULL,subscription jsonb NOT NULL,categories text[] NOT NULL,session_id uuid)");
+  const sent=[];
+  const options={admin:"watch-admin",keys:{},history:{track:async(meta,deliver)=>{
+    assert.equal(meta.channel,"Push");assert.equal(meta.destination,"watch-admin");await deliver();
+  }},pushDevices:async devices=>{
+    assert.ok(devices.every(d=>d.account==="watch-admin"));return new Set(["active","ordinary"]);
+  }};
+  try {
+    for (const id of ["active","expired","ordinary"]) {
+      await pool.query("INSERT INTO p2_push(endpoint,account,subscription,categories) VALUES ($1,$2,$3,'{movement}')",
+        [id,id==="ordinary"?"other":"watch-admin",{id}]);
+    }
+    const send=async (sub,data)=>sent.push([sub.id,JSON.parse(data).title]);
+    await notifyAdmin({reason:"No heartbeat."},options,send);
+    await notifyAdmin(null,options,send);
+    assert.deepEqual(sent,[["active","Tipico collector warning"],["active","Tipico collection restored"]]);
+  } finally {
+    await pool.query("DELETE FROM p2_push WHERE endpoint=ANY($1::text[])",[["active","expired","ordinary"]]);
+  }
+});

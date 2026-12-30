@@ -32,7 +32,9 @@ export function timeline(moves, prices) {
       next.lineDiff = 0;
       for (const price of changes) if (price.line===current.fdLine) next[price.side]=price.odds;
       if (next.over===current.over && next.under===current.under) continue;
-      next.type = next.over==null && next.under==null ? "gone" :
+      const events = changes.filter(p => p.line===current.fdLine).map(p=>p.event);
+      next.type = events.includes("suspended") ? "suspended" : events.includes("resumed") ? "resumed" :
+        next.over==null && next.under==null ? "gone" :
         current.over==null && current.under==null ? "back" : "fdodds";
     }
     out.push(next);
@@ -125,7 +127,7 @@ export async function archive(query = '', limit = null) {
 
 export async function freshness() {
   const {rows}=await pool.query(`SELECT b.book,
-    (SELECT max(main_seen_at) FROM line_games g WHERE g.book=b.book) AS retrieved,
+    (SELECT max(o.last_seen_at) FROM line_odds o WHERE o.book=b.book AND o.market='points' AND o.source='main') AS retrieved,
     (SELECT at FROM line_mainline_history h WHERE h.book=b.book AND market='points' AND NOT is_opening
       AND EXISTS (SELECT 1 FROM line_mainline_history old WHERE old.book=h.book AND old.game_id=h.game_id
         AND old.player_key=h.player_key AND old.market=h.market AND old.at<h.at) ORDER BY at DESC LIMIT 1) AS line,

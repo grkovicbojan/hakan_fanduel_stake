@@ -90,7 +90,7 @@ export function HistoryGraph({rows,side}) {
         const delta=i?r.fdLine-rows[i-1].fdLine:0;
         const gone=r.over==null && r.under==null;
         const start=i===0?(r.openingKnown?'Open':'First seen'):'';
-        const label=[start,gone?'Withdrawn':i===rows.length-1?'Latest':''].filter(Boolean).join(' · ');
+        const label=[start,r.type==='suspended'?'Paused':r.type==='resumed'?'Resumed':gone?'Withdrawn':i===rows.length-1?'Latest':''].filter(Boolean).join(' · ');
         return <tr key={r.changedAt} aria-selected={i===index} onClick={()=>choice(i)}>
           <td><button className="fh-time" title={precise(r.changedAt)}>{stamp(r.changedAt)}</button>{label&&<small>{label}</small>}</td>
           <td>{r.fdLine} {delta!==0&&<b className={delta>0?'p2-green':'p2-red'}>{delta>0?'↑':'↓'}</b>}</td>

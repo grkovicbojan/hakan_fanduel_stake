@@ -7,6 +7,7 @@ import { listHealth } from "../../common/tipicoHealth.js";
 import { playerUrl, tipicoUrl } from "./fanduel.js";
 
 const states = {
+  partial:"Incomplete FanDuel roster · awaiting confirmation", suspended:"Player Points temporarily unavailable",
   quarantined:"Unverified player line excluded", waiting:"Waiting for first read", missing:"No player section detected", empty:"No player prices",
   incomplete:"Incomplete read held", loading:"Still loading", stalled:"Control stalled", unparsed:"No supported points rows"
 };
@@ -155,7 +156,7 @@ export function Accuracy() {
 export function Move({ m, open, now, watch, toggle, current=false }) {
   const first=m.previous==null, up=m.lineDiff>0;
   const recent=now-Date.parse(m.changedAt)<300000;
-  const label={fdodds:"Odds",movement:"Line",publication:m.openingKnown?"New listing":"First seen",gone:"Withdrawn",back:"Returned"}[m.type];
+  const label={fdodds:"Odds",movement:"Line",publication:m.openingKnown?"New listing":"First seen",gone:"Withdrawn",suspended:"Paused",resumed:"Resumed",back:"Returned"}[m.type];
   const url = playerUrl({...m,side:"both"}) ?? m.fdUrl;
   const changed = (side,prev) => m[prev]!=null && m[prev]!==m[side] ? odds(m[prev])+" → " : "";
   return <div className="p2-move">

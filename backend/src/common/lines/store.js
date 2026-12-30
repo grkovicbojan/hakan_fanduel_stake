@@ -1,11 +1,12 @@
 // Storage for the line comparison. New tables only (line_*); the old SportBet tables are not touched.
 //
 //   line_games            one row per game page per book; when it was last seen
-//   line_odds             the current price of every line (gone_at set when the line disappears)
-//   line_odds_history     every new / changed / gone / back price, append-only
+//   line_odds             the last quote, with separate withdrawal and suspension timestamps
+//   line_odds_history     append-only prices, suspensions, resumptions and withdrawals
 //   line_mainline_history every change of a player's main line, append-only (opening line = first row
 //                         with is_opening, when the line was seen to appear on a page that was already watched)
 import { EventEmitter } from "node:events";
+import { checkRoster } from "./fanduelRoster.js";
 import { screenTipico, switchingPlayers } from "./quality.js";
 import { pool } from "../db/pool.js";
 import { logger } from "../lib/logger.js";
@@ -23,6 +24,8 @@ CREATE TABLE IF NOT EXISTS line_games (
   main_seen_at TIMESTAMPTZ,
   PRIMARY KEY (book, game_id)
 );
+ALTER TABLE line_games ADD COLUMN IF NOT EXISTS fd_state jsonb;
+ALTER TABLE line_games ADD COLUMN IF NOT EXISTS listed_at timestamptz;
 ALTER TABLE line_games ADD COLUMN IF NOT EXISTS pending_sides text[];
 ALTER TABLE line_games ADD COLUMN IF NOT EXISTS pending_since timestamptz;
 CREATE TABLE IF NOT EXISTS line_reviews (
@@ -53,6 +56,7 @@ CREATE TABLE IF NOT EXISTS line_odds (
   gone_at TIMESTAMPTZ,
   PRIMARY KEY (book, game_id, player_key, market, side, line, source)
 );
+ALTER TABLE line_odds ADD COLUMN IF NOT EXISTS suspended_at timestamptz;
 CREATE TABLE IF NOT EXISTS line_odds_history (
   id BIGSERIAL PRIMARY KEY,
   book TEXT NOT NULL,
@@ -102,7 +106,7 @@ const queues = new Map();
 /**
  * Saves one scraped page of one book. Pages of the same game are saved one after another.
  * @param {{ book: string, gameId: string, teamsKey: string, gameName: string, pageUrl: string, startTime?: string|null,
- *   at: Date, sections: string[], rows: Array<{ section, source, market, side, line, odds, playerKey, playerName }> }} page
+ *   at: Date, sections: string[], quick?:boolean, confirmShrink?:boolean, unavailable?:Array<{section:string,playerKey:string,playerName:string,side:string}>, rows: Array<{ section, source, market, side, line, odds, playerKey, playerName }> }} page
  */
 export function ingestPage(page) {
   const key = `${page.book}|${page.gameId}`;
@@ -119,7 +123,7 @@ export function ingestPage(page) {
 
 const keyOf = (r) => `${r.player_key ?? r.playerKey}|${r.market}|${r.side}|${r.line}|${r.source}`;
 
-async function ingestNow({ book, gameId, teamsKey, gameName, pageUrl, startTime = null, at, sections, rows, live = false, quick = false, confirmShrink = false }) {
+async function ingestNow({ book, gameId, teamsKey, gameName, pageUrl, startTime = null, at, sections, rows, live = false, quick = false, confirmShrink = false, unavailable = [] }) {
   await ensureLineSchema();
   if (live) {
     if (book==="fanduel") savedPages.emit("live", { book, gameId, at });
@@ -131,18 +135,18 @@ async function ingestNow({ book, gameId, teamsKey, gameName, pageUrl, startTime 
   try {
     await client.query("BEGIN");
     const prev = (
-      await client.query("SELECT last_seen_at, main_seen_at, pending_sides, pending_since FROM line_games WHERE book = $1 AND game_id = $2 FOR UPDATE", [book, gameId])
+      await client.query("SELECT last_seen_at, main_seen_at, pending_sides, pending_since, fd_state FROM line_games WHERE book = $1 AND game_id = $2 FOR UPDATE", [book, gameId])
     ).rows[0];
     if ((await client.query("SELECT 1 FROM line_scans WHERE book=$1 AND game_id=$2 AND live_at IS NOT NULL",[book,gameId])).rowCount) {
       await client.query("ROLLBACK");
       return { skipped: "Game closed" };
     }
-    if (prev && prev.last_seen_at >= at) {
+    if (prev && (prev.last_seen_at >= at || (confirmShrink && prev.fd_state?.seen >= +at))) {
       await client.query("ROLLBACK");
       return { skipped: "older than the last saved page" };
     }
-    const auxiliary = rows.length>0 && rows.every(r=>["rebounds","assists","pra"].includes(r.market));
     const hasMain = sections.includes("main");
+    const auxiliary = !hasMain && rows.length>0 && rows.every(r=>["rebounds","assists","pra"].includes(r.market));
     const held = book==="tipico" ? await screenTipico(client,gameId,teamsKey,at,rows) : [];
     if (book === "tipico" && confirmShrink && prev?.main_seen_at) {
       // Compare players and sides, not thresholds: genuine line moves must
@@ -172,7 +176,22 @@ async function ingestNow({ book, gameId, teamsKey, gameName, pageUrl, startTime 
         return { skipped:"Unverified player points held", held };
       }
     }
-    if (!auxiliary || !prev) await client.query(
+    const existing = new Map((await client.query(
+      "SELECT player_key, player_name, market, side, line, source, section, odds, gone_at, suspended_at FROM line_odds WHERE book = $1 AND game_id = $2",
+      [book, gameId]
+    )).rows.map(r => [keyOf(r), r]));
+    // Do not splice a partial extras-only repaint into a recent MAIN page.
+    // A new game can still publish its milestones before its first MAIN.
+    const checkMain = hasMain || (prev?.main_seen_at && at - prev.main_seen_at < 600000);
+    const fd = book === "fanduel" && checkMain && (confirmShrink || (hasMain && unavailable.length))
+      ? checkRoster(existing, rows, unavailable, prev?.fd_state, at, quick) : null;
+    const locked = new Set(unavailable.map(r => [r.section,r.playerKey,r.side].join("|")));
+    if (fd?.incomplete) {
+      // A partial roster can suspend a known price but never renew a price,
+      // publish an opening, or withdraw players we did not actually see.
+      rows = [];
+      sections = [];
+    } else if (!auxiliary || !prev) await client.query(
       `INSERT INTO line_games (book, game_id, teams_key, game_name, page_url, start_time, first_seen_at, last_seen_at, main_seen_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $7, CASE WHEN $8::boolean THEN $7::timestamptz END)
        ON CONFLICT (book, game_id) DO UPDATE SET
@@ -183,15 +202,10 @@ async function ingestNow({ book, gameId, teamsKey, gameName, pageUrl, startTime 
       [book, gameId, teamsKey, gameName, pageUrl, startTime, at, hasMain]
     );
 
-    const existing = new Map(
-      (
-        await client.query(
-          "SELECT player_key, player_name, market, side, line, source, section, odds, gone_at FROM line_odds WHERE book = $1 AND game_id = $2",
-          [book, gameId]
-        )
-      ).rows.map((r) => [keyOf(r), r])
-    );
-    const pending = book==="fanduel" && hasMain
+    if (fd || (book === "fanduel" && confirmShrink && !hasMain && prev?.fd_state)) {
+      await client.query("UPDATE line_games SET fd_state=$3 WHERE book=$1 AND game_id=$2",[book,gameId,fd?.state ?? null]);
+    }
+    const pending = book==="fanduel" && hasMain && !fd?.incomplete
       ? switchingPlayers(rows, existing, quick, prev?.pending_sides) : new Set();
     if (pending.size) {
       // Do not refresh the old price or fabricate a withdrawal in history.
@@ -211,17 +225,27 @@ async function ingestNow({ book, gameId, teamsKey, gameName, pageUrl, startTime 
       if (!old) {
         inserts.push(r);
         history.push({ ...r, event: "new" });
-      } else if (old.gone_at || old.odds !== r.odds) {
+      } else if (old.gone_at || old.suspended_at || old.odds !== r.odds) {
         updates.push(r);
-        history.push({ ...r, event: old.gone_at ? "back" : "change" });
+        history.push({ ...r, event: old.suspended_at ? "resumed" : old.gone_at ? "back" : "change" });
       }
     }
-    const gone = [];
+    const gone = [], paused = [];
     for (const [k, old] of existing) {
-      if (old.gone_at || seen.has(k) || !present.has(old.section) ||
-          (old.market==="points" && pending.has(old.player_key))) continue;
-      gone.push(old);
-      history.push({ playerKey: old.player_key, market: old.market, side: old.side, line: old.line, source: old.source, odds: null, event: "gone" });
+      if (old.gone_at || seen.has(k)) continue;
+      const disabled = locked.has([old.section,old.player_key,old.side].join("|"));
+      if (disabled) {
+        if (old.suspended_at) continue;
+        paused.push(old);
+      } else {
+        if (!present.has(old.section) || (old.market==="points" && pending.has(old.player_key))) continue;
+        gone.push(old);
+        // A new line after a pause retires the old one without a second
+        // negative history event for a price already out of the market.
+        if (old.suspended_at) continue;
+      }
+      history.push({ playerKey: old.player_key, market: old.market, side: old.side, line: old.line,
+        source: old.source, odds: null, event: disabled ? "suspended" : "gone" });
     }
 
     const cols = (list, ...fields) => fields.map((f) => list.map((r) => r[f]));
@@ -238,7 +262,7 @@ async function ingestNow({ book, gameId, teamsKey, gameName, pageUrl, startTime 
     if (updates.length) {
       await client.query(
         `UPDATE line_odds o SET odds = u.odds, player_name = u.player_name, section = u.section,
-                                gone_at = NULL, last_seen_at = $3, changed_at = $3
+                                gone_at = NULL, suspended_at = NULL, last_seen_at = $3, changed_at = $3
          FROM unnest($4::text[], $5::text[], $6::text[], $7::float8[], $8::text[], $9::text[], $10::text[], $11::float8[])
            AS u(player_key, market, side, line, source, section, player_name, odds)
          WHERE o.book = $1 AND o.game_id = $2 AND o.player_key = u.player_key AND o.market = u.market
@@ -246,18 +270,20 @@ async function ingestNow({ book, gameId, teamsKey, gameName, pageUrl, startTime 
         [book, gameId, at, ...cols(updates, "playerKey", "market", "side", "line", "source", "section", "playerName", "odds")]
       );
     }
-    if (gone.length) {
+    for (const batch of [paused,gone]) {
+      if (!batch.length) continue;
+      const change = batch === paused ? "suspended_at = $3" : "gone_at = $3, suspended_at = NULL";
       await client.query(
-        `UPDATE line_odds o SET gone_at = $3
+        `UPDATE line_odds o SET ${change}
          FROM unnest($4::text[], $5::text[], $6::text[], $7::float8[], $8::text[]) AS u(player_key, market, side, line, source)
          WHERE o.book = $1 AND o.game_id = $2 AND o.player_key = u.player_key AND o.market = u.market
            AND o.side = u.side AND o.line = u.line AND o.source = u.source AND o.gone_at IS NULL`,
-        [book, gameId, at, ...cols(gone, "player_key", "market", "side", "line", "source")]
+        [book, gameId, at, ...cols(batch, "player_key", "market", "side", "line", "source")]
       );
     }
     if (present.size) {
       await client.query(
-        "UPDATE line_odds SET last_seen_at = $3 WHERE book = $1 AND game_id = $2 AND gone_at IS NULL AND section = ANY($4::text[]) AND NOT (market='points' AND player_key=ANY($5::text[]))",
+        "UPDATE line_odds SET last_seen_at = $3 WHERE book = $1 AND game_id = $2 AND gone_at IS NULL AND suspended_at IS NULL AND section = ANY($4::text[]) AND NOT (market='points' AND player_key=ANY($5::text[]))",
         [book, gameId, at, [...present], [...pending]]
       );
     }
@@ -299,7 +325,7 @@ async function ingestNow({ book, gameId, teamsKey, gameName, pageUrl, startTime 
         else {
           const old = side => existing.get([m.playerKey,"points",side,m.line,"main"].join("|"));
           const over = old("over"), under = old("under");
-          if ((over?.odds ?? null) !== m.over || (under?.odds ?? null) !== m.under) {
+          if ((m.over != null && over?.odds !== m.over) || (m.under != null && under?.odds !== m.under)) {
             priceChanges.push({ ...m, oldOver:over?.odds, oldUnder:under?.odds });
           }
         }
@@ -316,6 +342,10 @@ async function ingestNow({ book, gameId, teamsKey, gameName, pageUrl, startTime 
     }
 
     await client.query("COMMIT");
+    if (fd?.incomplete) {
+      savedPages.emit("saved", { book, gameId, at, newMain:[], changed:paused.length > 0 });
+      return { skipped:"Incomplete FanDuel roster; waiting for a full scan", incomplete:fd.incomplete };
+    }
     // Preserve successive price changes for fixed-line history even if the
     // next commit overtakes the independent study reader.
     savedPages.emit("paper",{book,gameId,at,rows:history.length ? rows : []});
@@ -323,7 +353,7 @@ async function ingestNow({ book, gameId, teamsKey, gameName, pageUrl, startTime 
       return { inserted:inserts.length,changed:updates.length,gone:gone.length,mainlineChanges:0 };
     }
     // Phase 2 listeners run after commit and never block or roll back Phase 1.
-    const marketChanges = book==="fanduel" ? history.filter(r=>r.source!=="main" && !["rebounds","assists","pra"].includes(r.market))
+    const marketChanges = book==="fanduel" ? history.filter(r=>r.source!=="main" && !["suspended","resumed"].includes(r.event) && !["rebounds","assists","pra"].includes(r.market))
       .map(r=>({playerKey:r.playerKey,playerName:r.playerName ?? existing.get(keyOf(r))?.player_name,
         source:r.source,market:r.market,line:r.line,side:r.side,odds:r.odds,event:r.event,old:existing.get(keyOf(r))?.odds})) : [];
     savedPages.emit("saved", { book, gameId, teamsKey, gameName, pageUrl, at, live, newMain, priceChanges, marketChanges, changed: history.length > 0 });
@@ -344,10 +374,11 @@ export async function saveGames(book, games, at) {
   await ensureLineSchema();
   for (const g of games) {
     await pool.query(
-      `INSERT INTO line_games (book, game_id, teams_key, game_name, page_url, start_time, first_seen_at, last_seen_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+      `INSERT INTO line_games (book, game_id, teams_key, game_name, page_url, start_time, first_seen_at, last_seen_at, listed_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $7)
        ON CONFLICT (book, game_id) DO UPDATE SET teams_key = EXCLUDED.teams_key, game_name = EXCLUDED.game_name,
-         page_url = EXCLUDED.page_url, start_time = COALESCE(EXCLUDED.start_time, line_games.start_time)`,
+         page_url = EXCLUDED.page_url, start_time = COALESCE(EXCLUDED.start_time, line_games.start_time),
+         listed_at = EXCLUDED.listed_at WHERE line_games.listed_at IS NULL OR line_games.listed_at <= EXCLUDED.listed_at`,
       [book, g.gameId, g.teamsKey, g.gameName, g.url, g.startTime, at]
     );
   }
@@ -362,7 +393,7 @@ export async function getGame(book, gameId) {
 
 // A line is active when it was on the latest complete page of its game (one with the main-line market;
 // a page where the markets did not load does not count) and that page is at most 10 minutes old.
-export const activeLineSql = (o, g) => `${o}.gone_at IS NULL AND ${o}.last_seen_at > NOW() - INTERVAL '10 minutes'
+export const activeLineSql = (o, g) => `${o}.gone_at IS NULL AND ${o}.suspended_at IS NULL AND ${o}.last_seen_at > NOW() - INTERVAL '10 minutes'
   AND ${o}.last_seen_at >= COALESCE(${g}.main_seen_at, ${g}.last_seen_at)`;
 
 export async function activeLines() {

@@ -7,6 +7,10 @@ self.addEventListener("push", event => {
 });
 self.addEventListener("notificationclick", event => {
   event.notification.close();
+  if (event.notification.data.type === "tipicoHealth") {
+    event.waitUntil(self.clients.openWindow(new URL("/admin/extensions", self.location.origin).href));
+    return;
+  }
   const url = new URL("/tipico-phase-2", self.location.origin);
   url.searchParams.set("player", event.notification.data.player);
   const type=event.notification.data.type;

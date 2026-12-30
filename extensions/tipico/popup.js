@@ -10,7 +10,8 @@ function show(state) {
   $("status").textContent = state.running ? (state.busySince ? "Running (reading pages…)" : "Running") : "Stopped";
   const r = state.lastRound;
   $("last").textContent = r
-    ? `Last round ${new Date(r.endedAt).toLocaleTimeString("en-US")}: ${r.pages} of ${r.games} games, ${r.prices} prices, ${r.errors} errors, ${r.held ?? 0} held snapshots.`
+    ? `Last round ${new Date(r.endedAt).toLocaleTimeString("en-US")}: ${r.pages} of ${r.games} games, ${r.prices} prices, ${r.errors} errors, ${r.held ?? 0} held snapshots.` +
+      (r.listSource ? " NBA list: " + r.listSource + (r.cached ? " (" + r.cached + (r.cached === 1 ? " saved game)" : " saved games)") : "") + "." : "")
     : "No round yet.";
   $("progress").textContent = (state.stage ? state.stage + ". " : "") +
     "Last error-free round: " + time(state.lastSuccessAt) + ". Last prices: " + time(state.lastPriceAt) + ".";

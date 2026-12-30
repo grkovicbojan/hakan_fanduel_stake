@@ -6,12 +6,11 @@ import { researchProps } from "./researchMarkets.js";
 import { parseFanduelProps } from "./fanduelProps.js";
 import { fanduelNbaGame, teamsKey } from "./normalize.js";
 import { pool } from "../db/pool.js";
-import { selectTipicoGames } from "./tipicoList.js";
+import { tipicoSchedule } from "./tipicoSchedule.js";
 import { checkGame, recordScan } from "./scans.js";
-import { getGame, ingestPage, saveGames } from "./store.js";
+import { getGame, ingestPage } from "./store.js";
 import {
   isTipicoUrl,
-  parseTipicoGameList,
   parseTipicoPlayers,
   TIPICO_PLAYER_SECTIONS,
   TIPICO_CONTROLS,
@@ -40,12 +39,17 @@ export function ingestFanduelScrape(url, html, checkedAt = null, quick = false) 
     parsed = parseFanduelProps(html, { skipClosedExtras: true });
     if (parsed.incomplete || !parsed.sections.includes("main")) return null;
   }
+  // An empty points accordion is not evidence of a withdrawal.
+  if (!parsed.sections.includes("main") && /aria-label="Player Points"/i.test(html)) return null;
   const sections=[...parsed.sections,...extra.sections],rows=[...parsed.rows,...extra.rows];
   const guard = checkedAt ? Promise.resolve(true) : checkGame(REFERENCE,game.gameId,html,at);
   return guard.then(async allowed => {
     if (!allowed) return { skipped:"Game closed" };
-    const result = await ingestPage({ book: REFERENCE, ...game, live, quick, pageUrl: url, at, sections, rows });
-    if (!result.skipped) await recordScan(REFERENCE,game.gameId,sections.includes("main") ? "prices" : "missing",at);
+    const result = await ingestPage({ book: REFERENCE, ...game, live, quick, pageUrl: url, at, sections, rows,
+      confirmShrink:true, unavailable:parsed.unavailable });
+    if (result.incomplete) await recordScan(REFERENCE,game.gameId,"partial",at,result.incomplete);
+    else if (!result.skipped) await recordScan(REFERENCE,game.gameId,
+      rows.some(r => r.section === "main") ? "prices" : sections.includes("main") ? "suspended" : "missing",at);
     return result;
   });
 }
@@ -69,13 +73,9 @@ export function createTipicoCollector() {
       }
       const at = new Date();
       if (kind === "list") {
-        const stats = {};
-        const games = parseTipicoGameList(html, url, stats);
-        await saveGames("tipico", games, at);
-        const states = new Map((await pool.query(`SELECT game_id,live_at,pre_until FROM line_scans
-          WHERE book='tipico' AND game_id=ANY($1::text[])`, [games.map(g=>g.gameId)])).rows.map(r=>[r.game_id,r]));
-        const upcoming = selectTipicoGames(games, states, at, stats.unparsed);
+        const { upcoming, schedule } = await tipicoSchedule(html, url, scan, at);
         return res.json({
+          schedule,
           games: upcoming.map((g) => ({ url: g.url, name: g.gameName, startTime: g.startTime })),
           playerSections: TIPICO_PLAYER_SECTIONS,
           controls: TIPICO_CONTROLS,

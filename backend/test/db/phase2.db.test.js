@@ -601,3 +601,55 @@ test("estimate history: player details and archive retain successive changes and
   assert.deepEqual(rows.map(r=>r.prediction.tpOdds),[1.9,1.95,1.9]);
   assert.deepEqual(matching(archive).map(r=>r.predicted_at),rows.map(r=>r.predicted_at).reverse());
 });
+
+test("Sengun 21:31: team pause blocks a transient +4.94% but a confirmed price can alert",async t=>{
+  const settle=valueClock(t);
+  const {valueAlertFor}=await import("../../src/projects/tipico-phase-2/valueAlerts.js");
+  const fd={gameId:"team-pause",teamsKey:"team-pause",confirmShrink:true};
+  const tp={gameId:"team-pause-tp",teamsKey:fd.teamsKey};
+  const hero=r=>({...r,playerName:"Alperen Sengun",playerKey:"alperensengun"});
+  const roster=Array.from({length:13},(_,i)=>main(i+2.5).map(r=>({...r,playerKey:"p"+i,playerName:"Other "+i})));
+  const locked=roster.slice(0,7).flat().map(({section,playerKey,playerName,side})=>({section,playerKey,playerName,side}));
+  const start=Date.now()-180000;
+  const read=(ms,quote,paused,quick=false)=>post("fanduel",[
+    hero(price(21.5,1.96)),hero(price(21.5,quote,"main","under")),
+    ...roster.slice(paused?7:0).flat()
+  ],{...fd,quick,at:new Date(start+ms),unavailable:paused?locked:[]});
+  const ordinary=1+100/122,temporary=1+100/128;
+  await read(0,ordinary,false);
+  await post("tipico",[hero(price(21.5,2,"main","under"))],tp);
+  const received=[];
+  monitor.notifyValues=(changes,expired)=>{
+    for(const e of changes)if(e.row.fdGame===fd.gameId && !expired(e.row)){
+      const alert=valueAlertFor(e,{margin:7,minimum:2},3.6899774411859543);
+      if(alert)received.push(alert.row.value.toFixed(2));
+    }
+  };
+  t.after(()=>{monitor.notifyValues=undefined;});
+  await monitor.refresh(true);
+  await read(1000,temporary,true,true);
+  await settle();
+  const board=await json("/board");
+  assert.equal(board.paused.filter(p=>p.fdGame===fd.gameId).length,7);
+  assert.equal(new Set(board.rows.filter(r=>r.fdGame===fd.gameId).map(r=>r.playerKey)).size,7);
+  await read(20786,ordinary,true,true);
+  await settle();
+  await read(62000,ordinary,true);
+  await settle();
+  assert.deepEqual(received,[]);
+  await read(63000,ordinary,false);
+  await settle();
+  assert.equal((await json("/board")).paused.filter(p=>p.fdGame===fd.gameId).length,0);
+  const history=await json("/history?game=team-pause&player=p0");
+  assert.deepEqual(history.timeline.map(r=>r.type),["publication","suspended","resumed"]);
+  await read(64000,temporary,true);
+  await settle();
+  await read(99000,temporary,true,true);
+  await settle();
+  assert.deepEqual(received,[]);
+  await read(124000,temporary,true);
+  await settle();
+  await read(125000,temporary,true);
+  await settle();
+  assert.deepEqual(received,["4.94"]);
+});

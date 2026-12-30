@@ -12,6 +12,9 @@
   const FAN_DUEL_HOST = "sportsbook.fanduel.com";
   const FAN_DUEL_EXPANDABLE_SELECTOR = "main ul li [aria-expanded]";
   const EXPAND_TIMEOUT_MS = 8000;
+  const MORE = '[aria-label="Show more" i]';
+  const PRICE_BUTTONS = '[aria-selected][aria-label],[aria-disabled="true"][aria-label$="selection unavailable" i]';
+  let expanding = 0;
 
   function isFanDuelPage() {
     return window.location.hostname === FAN_DUEL_HOST;
@@ -32,7 +35,8 @@
       const nodes = document.querySelectorAll(FAN_DUEL_EXPANDABLE_SELECTOR);
       targetHitCount += nodes.length;
       if (!skipClicks && nodes.length > 0) {
-        await expandMarkets();
+        expanding++;
+        try { await expandMarkets(); } finally { expanding--; }
       }
     }
 
@@ -48,11 +52,12 @@
     do {
       const list = findMarketList();
       if (list) {
-        const buttons = list.querySelectorAll('[aria-expanded="false"], [aria-label="Show more"]');
-        if (!buttons.length && Date.now() >= settleUntil) return;
+        const buttons = list.querySelectorAll('[aria-expanded="false"], ' + MORE);
+        if (!buttons.length && !list.querySelector?.('[aria-busy="true"]') && Date.now() >= settleUntil) return;
         for (const button of buttons) {
           if (!button.isConnected || button.getAttribute("aria-disabled") === "true") continue;
-          const more = button.getAttribute("aria-label") === "Show more";
+          if (button.closest?.('a,form,[aria-selected],[aria-pressed],[data-testid*="betslip" i]')) continue;
+          const more = /^show more$/i.test(button.getAttribute("aria-label"));
           // A previous click may have changed another button in this batch.
           if (!more && button.getAttribute("aria-expanded") !== "false") continue;
           const now = Date.now();
@@ -131,13 +136,20 @@
     let previous = "";
     const emit = html => chrome.runtime.sendMessage({type:"FD_MARKETS",path,html}).catch(()=>{});
     const attempted=new WeakSet();
-    const observer = new MutationObserver(() => {
-      if (location.pathname !== path) { observer.disconnect(); watching=false; return; }
+    let retry, attempts=0, settlingUntil=0;
+    function disconnect() {
+      observer.disconnect();
+      watching=false;
+      if (retry) clearTimeout(retry);
+    }
+    const inspect = () => {
+      if (location.pathname !== path) { disconnect(); return; }
       if (gameInProgress()) {
-        observer.disconnect();
+        disconnect();
         emit(liveNotice);
         return;
       }
+      if (expanding || Date.now() < settlingUntil) return;
       // Only expand market headers on tabs monitored by the collector.
       for (const head of document.querySelectorAll('main li [role="button"][aria-expanded="false"][aria-label]')) {
         if (!watchedMarket.test(head.getAttribute("aria-label")) || attempted.has(head) ||
@@ -146,13 +158,27 @@
         head.click();
       }
       const main = document.querySelector('main li [aria-label="Player Points"][aria-expanded="true"]')?.closest("li");
-      if (!main || main.querySelector('[aria-label="Show more" i],[aria-busy="true"]')) return;
-      const labels = [...main.querySelectorAll('[aria-selected][aria-label]')].map(e=>e.getAttribute("aria-label"));
+      if (!main || main.querySelector('[aria-busy="true"]')) return;
+      // A late collapse can restore the preview after the full capture.
+      // Re-open only the main market's explicit control, never an outcome.
+      const more = main.querySelector(MORE);
+      if (more) {
+        if (attempts < 4 && more.isConnected && more.getAttribute("aria-disabled") !== "true" &&
+            !more.closest('a,form,[aria-selected],[aria-pressed],[data-testid*="betslip" i]')) {
+          attempts++;
+          settlingUntil = Date.now()+1000;
+          more.click();
+          retry=setTimeout(inspect,1050);
+        }
+        return;
+      }
+      attempts=0;
+      const labels = [...main.querySelectorAll(PRICE_BUTTONS)].map(e=>e.getAttribute("aria-label"));
       const list=main.closest("ul");
       if (!list || !labels.length) return;
       const signature=labels.concat([...(list.querySelectorAll?.(":scope > li [aria-expanded][aria-label]") ?? [])]
         .filter(h=>watchedMarket.test(h.getAttribute("aria-label")) && h.getAttribute("aria-label")!=="Player Points")
-        .flatMap(h=>[...h.closest("li").querySelectorAll("[aria-selected][aria-label]")].map(q=>q.getAttribute("aria-label")))).join("|");
+        .flatMap(h=>[...h.closest("li").querySelectorAll(PRICE_BUTTONS)].map(q=>q.getAttribute("aria-label")))).join("|");
       if (signature===previous) return;
       const lines = new Map();
       for (const label of labels) {
@@ -161,7 +187,9 @@
         if (!lines.has(quote[1])) lines.set(quote[1],quote[3]);
         else if (lines.get(quote[1])!==quote[3]) return;
       }
-      if (!lines.size) return;
+      // The last available player can also be suspended. Send named
+      // disabled controls so the server can invalidate those prices now.
+      if (!lines.size && !labels.some(s => / - Points, .+ (Over|Under)\. selection unavailable$/i.test(s))) return;
       previous = signature;
       const copy = list.cloneNode(true);
       copy.querySelectorAll(":scope > li").forEach(li=>{
@@ -172,9 +200,10 @@
       copy.querySelectorAll("*").forEach(el=>{el.removeAttribute("class");el.removeAttribute("style");});
       if (explicitPregame()) copy.setAttribute("data-phase2-pregame","true");
       emit(copy.outerHTML);
-    });
+    };
+    const observer = new MutationObserver(inspect);
     observer.observe(document.body,{subtree:true,childList:true,attributes:true,characterData:true,
-      attributeFilter:["aria-label","data-event-status","aria-expanded"]});
+      attributeFilter:["aria-label","data-event-status","aria-expanded","aria-busy","aria-disabled"]});
   }
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -197,7 +226,7 @@
     if (message?.type !== "GET_PAGE_HTML") return false;
 
     (async () => {
-      if (isFanDuelPage() && !message.isMain && !message.research) watchPrices();
+      const path = window.location.pathname;
       const skipTargetClicks = message.skipTargetClicks === true;
       const targetHitCount = await runTargetInteraction(skipTargetClicks);
       let data;
@@ -210,10 +239,16 @@
           data = tag ? tag.innerHTML : document.documentElement.outerHTML;
         } else {
           if (gameInProgress()) { sendResponse({html:liveNotice,targetHitCount});return; }
+          if (path !== window.location.pathname) { sendResponse({html:"",targetHitCount:0}); return; }
+          if (!message.research) watchPrices();
           const tag = findMarketList();
           if (!tag) {
-            const prefix = gameInProgress() ? '<span data-phase2-live="true"></span>' : "";
-            sendResponse({ html: prefix + document.documentElement.outerHTML, targetHitCount });
+            sendResponse({html:"",targetHitCount:0});
+            return;
+          }
+          const points = tag.querySelector?.('li [aria-label="Player Points"][aria-expanded]')?.closest("li");
+          if (!message.research && points?.querySelector(MORE + ',[aria-busy="true"],[aria-label="Player Points"][aria-expanded="false"]')) {
+            sendResponse({html:"",targetHitCount});
             return;
           }
           const clone = tag.cloneNode(true);
@@ -234,7 +269,7 @@
         targetHitCount
       });
     })().catch(() => {
-      sendResponse({ html: document.documentElement.outerHTML, targetHitCount: 0 });
+      sendResponse({ html: isFanDuelPage() && !message.isMain ? "" : document.documentElement.outerHTML, targetHitCount: 0 });
     });
 
     return true;

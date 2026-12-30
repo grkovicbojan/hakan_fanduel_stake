@@ -124,3 +124,26 @@ test('Additional research rotates one inactive tab, serializes games and leaves 
   assert.equal(tabs.size,1);
   assert.equal(submitted.length,4);
 });
+
+test("the observer reports named suspensions, including when every outcome is disabled",async()=>{
+  let message,changed,paused=false,busy=false;
+  const reports=[];
+  const path="/basketball/nba/a-@-b-123";
+  const list={querySelectorAll:()=>[],cloneNode:()=>({querySelectorAll:()=>[],outerHTML:paused?"locked":"priced"})};
+  const main={closest:()=>list,querySelector:s=>s.includes("aria-busy") && busy?{}:null,
+    querySelectorAll:s=>s.includes("aria-disabled")||!paused ? ["Over","Under"].map(side=>({
+      getAttribute:()=>paused?`Alperen Sengun - Points, Alperen Sengun ${side}. selection unavailable`:
+        `Alperen Sengun, ${side} 21.5, -122 Odds`
+    })) : []};
+  vm.runInNewContext(script,{
+    location:{pathname:path},window:{location:{hostname:"sportsbook.fanduel.com",pathname:path}},
+    document:{body:{},querySelectorAll:()=>[],querySelector:s=>s.includes("scoreboard")?null:s.includes("Player Points")?{closest:()=>main}:list},
+    MutationObserver:class{constructor(f){changed=f;}observe(){} disconnect(){}},
+    chrome:{runtime:{onMessage:{addListener:f=>{message=f;}},sendMessage:async e=>reports.push(e.html)}}
+  });
+  await new Promise(resolve=>message({type:"GET_PAGE_HTML",skipTargetClicks:true},null,resolve));
+  changed();busy=true;paused=true;changed();
+  assert.deepEqual(reports,["priced"]);
+  busy=false;changed();changed();paused=false;changed();
+  assert.deepEqual(reports,["priced","locked","priced"]);
+});

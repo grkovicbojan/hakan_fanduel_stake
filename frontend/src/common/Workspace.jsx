@@ -133,6 +133,11 @@ export function Workspace({ project, adminOnly = false, children }) {
   const allowed = projects.filter(p => canAccess(me, p.id));
   return <ConfirmationProvider>
     <Header me={me} active={active} allowed={allowed} path={path}/>
+    {me.isAdmin && me.collectorWarning && <div className="ws-collector-warning" role="alert">
+      <strong>Tipico collector warning</strong> · {me.collectorWarning.reason}{' '}
+      Since {new Date(me.collectorWarning.since).toLocaleString('en-US')}.{' '}
+      {path !== adminExtensions && <a href={adminExtensions}>Check Extensions</a>}
+    </div>}
     {children({ me, allowed })}
   </ConfirmationProvider>;
 }

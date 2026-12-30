@@ -2,12 +2,13 @@ import express from 'express';
 import { PAGES, UserInputError } from './users.js';
 import { route, UserError } from './http.js';
 
-export function accountRouter({ users, config, bots }) {
+export function accountRouter({ users, config, bots, collectorNotice }) {
   const r = express.Router();
   // Who is logged in and which pages they may open (the pages use it to hide menu items).
   r.get('/me', (req, res) => {
     const u = req.user ?? { name: 'local', isAdmin: true, pages: PAGES.map(p => p.id) };
-    res.set('Cache-Control', 'private, no-store').json({ name: u.name, isAdmin: u.isAdmin, ...(req.session ? { sessionId: req.session.id } : {}), pages: u.isAdmin ? PAGES.map(p => p.id) : u.pages });
+    const warning = u.isAdmin && collectorNotice?.();
+    res.set('Cache-Control', 'private, no-store').json({ ...(warning ? { collectorWarning:warning } : {}), name: u.name, isAdmin: u.isAdmin, ...(req.session ? { sessionId: req.session.id } : {}), pages: u.isAdmin ? PAGES.map(p => p.id) : u.pages });
   });
 
   // Users and their pages. Admin only (enforced in auth.js pageAccess for every /api/admin path).

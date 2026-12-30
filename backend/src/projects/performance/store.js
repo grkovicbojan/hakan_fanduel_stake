@@ -67,7 +67,7 @@ export async function bookNow(db,settings) {
     CROSS JOIN LATERAL (
       SELECT * FROM line_odds prices WHERE prices.book=g.book AND prices.game_id=g.game_id
         AND prices.market IN ('points','rebounds','assists','pra')
-        AND prices.source IN ('main','alt','milestone') AND prices.odds>1 AND prices.gone_at IS NULL
+        AND prices.source IN ('main','alt','milestone') AND prices.odds>1 AND prices.gone_at IS NULL AND prices.suspended_at IS NULL
         AND prices.last_seen_at>now()-interval '10 minutes' AND prices.last_seen_at<=clock_timestamp()
         AND (prices.market<>'points' OR prices.last_seen_at>=coalesce(g.main_seen_at,g.last_seen_at))
       OFFSET 0

@@ -48,7 +48,7 @@ const uniqueLine = rows => new Set(mains(rows).map(r => r.line)).size === 1;
 // Show indicative value separately from settlement-verified EV.
 // The inputs contain only full-game NBA player points. Different directions and
 // thresholds can never produce value, even with a confirmed profile.
-export function project(lines, confirmed = false, valueCandidates = null) {
+export function project(lines, confirmed = false, valueCandidates = null, schedules = null) {
   const results = [];
   const games = fixturesByBook(lines,{reference:"fanduel",comparison:"tipico",includeExtras:true});
   for (const {reference:fdGame,comparison:tpGame,paired} of games.values()) {
@@ -71,11 +71,15 @@ export function project(lines, confirmed = false, valueCandidates = null) {
       const reference = main[0]?.line ?? null, target = other[0].line;
       if (main.length && !comparableMains(reference,target)) continue;
       used.add(fk);
+      const paused = schedules?.get(player[0].game_id)?.fd_state?.paused;
       const preferred = reference == null ? null : direction(reference,target);
       for (const side of ["over","under"]) {
         const f = main.find(r=>r.side===side), t = other.find(r=>r.side===side);
         if (!f && !t) continue;
-        const matched = t && exactQuote(player,t,main,reference);
+        // Do not replace a locked selection with a synthetic price from
+        // the player's remaining milestones while the market is paused.
+        const locked = paused?.some(p => p.playerKey === fk && p.side === side);
+        const matched = t && !locked && exactQuote(player,t,main,reference);
         const hasAlt = matched?.kind==="alt" && !matched.model;
         const base = add(f,t,Boolean(hasAlt));
         if (!matched?.compatible) continue;

@@ -23,7 +23,7 @@ export async function screenTipico(client, gameId, teamsKey, at, rows) {
     FROM line_odds o JOIN line_games g USING(book,game_id)
     LEFT JOIN line_scans s USING(book,game_id)
     WHERE o.book='fanduel' AND g.teams_key=$1 AND o.market='points' AND o.source='main'
-      AND o.player_key=ANY($2::text[]) AND o.gone_at IS NULL AND s.live_at IS NULL
+      AND o.player_key=ANY($2::text[]) AND o.gone_at IS NULL AND o.suspended_at IS NULL AND s.live_at IS NULL
       AND o.last_seen_at>=$3::timestamptz-interval '10 minutes'
       AND o.last_seen_at>=coalesce(g.main_seen_at,g.last_seen_at)
     GROUP BY o.game_id,o.player_key,o.line`, [teamsKey,unusual.map(r=>r.playerKey),at]);

@@ -33,7 +33,13 @@ export async function ensureExtensionSchema() {
       last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       command JSONB,
       acked_command_id TEXT
-    )`);
+    );
+    ALTER TABLE ext_clients ADD COLUMN IF NOT EXISTS round_seen_at timestamptz DEFAULT now();
+    CREATE TABLE IF NOT EXISTS tipico_outage (
+      singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+      since_at timestamptz, reason text, active boolean NOT NULL DEFAULT false
+    );
+    INSERT INTO tipico_outage(singleton) VALUES(true) ON CONFLICT DO NOTHING`);
 }
 
 const digest = (s) => crypto.createHash("sha256").update(String(s)).digest();
@@ -89,6 +95,10 @@ export function createExtensionRouter({ heartbeatOnly = false } = {}) {
          ON CONFLICT (client_id) DO UPDATE SET
            kind = EXCLUDED.kind, version = EXCLUDED.version, ip = EXCLUDED.ip, browser = EXCLUDED.browser,
            running = EXCLUDED.running, url = EXCLUDED.url, summary = EXCLUDED.summary, log = EXCLUDED.log,
+           round_seen_at = CASE WHEN NOT ext_clients.running OR
+             substring(EXCLUDED.summary FROM '^Last round ([^ ]+Z):') IS DISTINCT FROM
+             substring(ext_clients.summary FROM '^Last round ([^ ]+Z):')
+             THEN now() ELSE ext_clients.round_seen_at END,
            acked_command_id = EXCLUDED.acked_command_id, last_seen_at = now()
          RETURNING command, acked_command_id`,
         [

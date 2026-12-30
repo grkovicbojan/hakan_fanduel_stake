@@ -119,7 +119,16 @@ export function phase2Router(monitor, users, bots) {
       const latest=current.get(m.fdGame+":"+m.playerKey);
       return latest ? [{...m, ...latest, lineAt:m.changedAt}] : [];
     });
-    res.json({ rows, players, publications:(recent.publications ?? []).filter(active), moves: recent.moves.filter(active), activity:recent.activity.filter(active),
+    const paused = [];
+    for (const [fdGame,game] of monitor.games) {
+      const state = game.fd_state;
+      if (!state?.paused?.length || state.seen < Date.now()-600000 || monitor.closed({fdGame})) continue;
+      for (const [playerKey,sides] of Map.groupBy(state.paused, p=>p.playerKey)) {
+        if (!hiddenPlayers.has(playerKey)) paused.push({fdGame, game:game.game_name, playerKey,
+          player:sides[0].playerName, side:sides.map(p=>p.side).join(" / "), expires:state.seen+600000});
+      }
+    }
+    res.json({ rows, players, paused, publications:(recent.publications ?? []).filter(active), moves: recent.moves.filter(active), activity:recent.activity.filter(active),
       rules:prefs.rules, hiddenPlayers:prefs.hiddenPlayers,
       favorites:favoriteRows(prefs.favorites.filter(f=>!hiddenPlayers.has(f.snapshot.playerKey)),rows),
       watch:prefs.watch.filter(w=>!hiddenPlayers.has(w.player_key)), health,

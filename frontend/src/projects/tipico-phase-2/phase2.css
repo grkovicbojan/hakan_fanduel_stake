@@ -203,3 +203,11 @@
   .p2-result>.p2-actions button {white-space:nowrap}
   .p2-estimate-tag {font-size:10px;padding:2px}
 }
+
+.p2-paused,.p2 button.p2-paused-link {
+  margin:8px 0 12px; padding:10px 14px; color:#854500; background:#fff8ec;
+  border:1px solid #f4d7a6; border-radius:10px; font-size:13px; line-height:1.5;
+}
+.p2 button.p2-paused-link { text-align:left; white-space:normal; height:auto }
+.p2-paused summary { cursor:pointer; font-weight:650 }
+.p2-paused div { padding:6px 0; border-top:1px solid #f4e1be; color:#343c4c }

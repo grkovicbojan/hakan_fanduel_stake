@@ -303,3 +303,114 @@ test("quarantine an extreme, unconfirmed Tipico main without losing other player
   assert.equal(fixed.mainlineChanges,1);
   assert.deepEqual((await pool.query("SELECT line FROM line_mainline_history WHERE game_id=$1 AND player_key='gobert'",[code])).rows,[{line:9.5}]);
 });
+
+test("NBA schedule fallback never renews a price, a withdrawn game, a live game or its own expiry", async () => {
+  const { tipicoSchedule } = await import("../../src/common/lines/tipicoSchedule.js");
+  const { lastTipicoList } = await import("../../src/common/lines/tipicoList.js");
+  const { recordScan } = await import("../../src/common/lines/scans.js");
+  const url = "https://sports.tipico.de/de/alle/basketball/usa/nba";
+  const now = new Date(Date.now()+1000);
+  const later = minutes => new Date(+now+minutes*60000);
+  const scan = (events=[]) => ({mode:"nba-list",events});
+  const game = (id,minutes) => ({"@type":"SportsEvent",homeTeam:"Boston Celtics",awayTeam:"Detroit Pistons",
+    url:"/de/event/"+id, startDate:minutes == null ? undefined : later(minutes).toISOString()});
+  const ld = games => '<script type="application/ld+json">'+JSON.stringify(games)+'</script>';
+  const html = ld([game(771,61),game(772,52),game(773,4),game(774,60*26),game(775,null)]);
+  const fixture = { gameId:"771",home:"Boston Celtics",away:"Detroit Pistons" };
+  const received = await tipicoSchedule(html,url,scan([fixture]),now);
+  assert.equal(received.upcoming.length,5);
+  assert.equal(received.schedule.source,"JSON-LD");
+  const before = await store.getGame("tipico","771");
+  await recordScan("tipico","772","live",later(2));
+  const lost = await tipicoSchedule("",url,scan(),later(5));
+  assert.equal(lost.schedule.source,"Saved games");
+  assert.deepEqual(lost.upcoming.map(g=>g.gameId),["771","774"]);
+  assert.equal(lastTipicoList().listed,0);
+  assert.equal(lastTipicoList().cached,2);
+  assert.deepEqual(await store.getGame("tipico","771"),before);
+  const partial = await tipicoSchedule(ld([{ "@type":"SportsEvent" }]),url,scan([
+    fixture, { ...fixture,gameId:"780",day:"tomorrow",tomorrow:later(1300).toISOString() },
+    { ...fixture,gameId:"bad" }, { ...fixture,gameId:"781" }
+  ]),later(6));
+  assert.equal(partial.schedule.rendered,2);
+  assert.equal(partial.schedule.cached,1);
+  assert.equal(partial.schedule.unparsed,3);
+  assert.deepEqual(partial.upcoming.map(g=>g.gameId),["771","780","774"]);
+  assert.equal(partial.upcoming[0].startTime,before.start_time.toISOString());
+  assert.equal((await store.getGame("tipico","771")).main_seen_at,before.main_seen_at);
+  const expired = await tipicoSchedule("",url,scan(),later(24*60+1));
+  assert.equal(expired.schedule.source,"Unavailable");
+  assert.deepEqual(expired.upcoming,[]);
+  const live = await tipicoSchedule(ld([game(771,61)]),url,scan([{...fixture,live:true}]),later(24*60+2));
+  assert.deepEqual(live.upcoming,[]);
+  assert.equal(lastTipicoList().live,1);
+  const withdrawn = await tipicoSchedule(ld([game(783,26*60)]),url,scan(),later(24*60+3));
+  assert.equal(withdrawn.upcoming.length,1);
+  await tipicoSchedule(ld([game(784,-10)]),url,scan(),later(24*60+4));
+  assert.deepEqual((await tipicoSchedule("",url,scan(),later(24*60+5))).upcoming,[]);
+});
+
+test("FanDuel: a short render cannot change quotes or withdraw a roster without full confirmation",async()=>{
+  const url="https://sportsbook.fanduel.com/basketball/nba/a-@-b-9451";
+  const now=Date.now()-180000;
+  const save=(ms,players,quick=false,odds="-122")=>ingestFanduelScrape(url,
+    '<li><div aria-label="Player Points" role="button" aria-expanded="true"></div>'+
+    players.flatMap(name=>["Over","Under"].map(side=>
+      `<div aria-label="${name}, ${side} 21.5, ${odds} Odds" role="button" aria-selected="false"></div>`)).join("")+"</li>",
+    new Date(now+ms),quick);
+  const names=["Alperen Sengun","Kevin Durant","Brandin Podziemski","Gui Santos"];
+  const short=names.slice(0,2);
+  const history=async()=> (await pool.query("SELECT event FROM line_odds_history WHERE game_id='9451'")).rows.map(r=>r.event);
+  const saved=async()=> (await pool.query("SELECT player_key,side,odds,last_seen_at,gone_at FROM line_odds WHERE game_id='9451' ORDER BY player_key,side")).rows;
+  await save(0,names);
+  const first=await saved();
+  assert.equal(first.length,8);
+  const partial=await save(1000,short,true,"-128");
+  assert.equal(partial.incomplete.held,4);
+  assert.ok((await save(35000,short,true)).skipped);
+  assert.ok((await save(36000,short)).skipped);
+  assert.ok((await save(37000,short)).skipped);
+  const extrasOnly = '<li><div aria-label="20+ Points" role="button" aria-expanded="true"></div>' +
+    '<div aria-label="Alperen Sengun, -155" role="button" aria-selected="false"></div></li>';
+  assert.ok((await ingestFanduelScrape(url,extrasOnly,new Date(now+37500),true)).skipped);
+  assert.deepEqual(await saved(),first);
+  assert.equal(+((await store.getGame("fanduel","9451")).main_seen_at),now);
+  assert.equal((await history()).length,8);
+  await save(38000,names);
+  assert.deepEqual(await history(),Array(8).fill("new"));
+  assert.ok((await save(69000,[...short,"Other Player","Another Player"])).skipped);
+  assert.ok((await save(101000,short)).skipped);
+  assert.ok((await save(132000,short,true)).skipped);
+  assert.equal((await save(133000,short)).gone,4);
+  assert.equal((await history()).filter(t=>t==="gone").length,4);
+});
+
+test("FanDuel: disabled sides, including a fully suspended main section, are not vanished prices",async()=>{
+  const url="https://sportsbook.fanduel.com/basketball/nba/a-@-b-9452";
+  const now=Date.now()-100000;
+  const disabled=text=>`<div aria-label="${text}. selection unavailable" role="button" aria-disabled="true"></div>`;
+  const priced=text=>`<div aria-label="${text}" role="button" aria-selected="false"></div>`;
+  const market=(name,body)=>`<li><div aria-label="${name}" role="button" aria-expanded="true"></div>${body}</li>`;
+  const read=(ms,off)=>ingestFanduelScrape(url,
+    market("Player Points",["Over","Under"].map(side=>off.includes(side)
+      ?disabled("Alperen Sengun - Points, Alperen Sengun "+side)
+      :priced("Alperen Sengun, "+side+" 21.5, -128 Odds")).join(""))+
+    market("20+ Points",off.length?disabled("20+ Points, Alperen Sengun"):priced("20+ Points, Alperen Sengun, -170"))+
+    market("Player Double Double",off.length?disabled("Player Double Double, Alperen Sengun"):priced("Alperen Sengun, +125")),
+    new Date(now+ms),true);
+  const active=async()=> (await store.activeLines()).filter(r=>r.game_id==="9452");
+  await read(0,[]);
+  assert.equal((await active()).length,4);
+  await read(1000,["Under"]);
+  assert.deepEqual((await active()).map(r=>r.side),["over"]);
+  await read(2000,["Over","Under"]);
+  await read(3000,["Over","Under"]);
+  assert.equal((await active()).length,0);
+  const paused=await pool.query("SELECT * FROM line_odds WHERE game_id='9452'");
+  assert.ok(paused.rows.every(r=>!r.gone_at && r.suspended_at && +r.last_seen_at<=now+1000));
+  await read(5000,[]);
+  assert.equal((await active()).length,4);
+  const {rows}=await pool.query("SELECT event,count(*)::int n FROM line_odds_history WHERE game_id='9452' GROUP BY event");
+  assert.deepEqual(Object.fromEntries(rows.map(r=>[r.event,r.n])),{new:4,suspended:4,resumed:4});
+  assert.equal((await store.mainlineHistory("fanduel","9452","alperensengun")).length,1);
+});

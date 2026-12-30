@@ -14,8 +14,8 @@ WITH batches AS (
     max(h.odds) FILTER (WHERE source='main' AND side='over') AS over_price,
     max(h.odds) FILTER (WHERE source='main' AND side='under') AS under_price,
     count(*) FILTER (WHERE source='main' AND odds>1) AS main_count,
-    sum(CASE WHEN source='milestone' AND event IN ('new','back') THEN 1
-             WHEN source='milestone' AND event='gone' THEN -1 ELSE 0 END) AS delta,
+    sum(CASE WHEN source='milestone' AND event IN ('new','back','resumed') THEN 1
+             WHEN source='milestone' AND event IN ('gone','suspended') THEN -1 ELSE 0 END) AS delta,
     count(*) FILTER (WHERE source='milestone' AND odds>1) AS present,
     json_agg(json_build_array(h.line,h.odds) ORDER BY h.line)
       FILTER (WHERE source='milestone' AND side='over' AND odds>1) AS milestones,
@@ -45,11 +45,11 @@ SELECT o.game_id,o.player_key,o.market,o.last_seen_at AS at,
 FROM line_odds o JOIN line_games g USING(book,game_id) LEFT JOIN line_scans s USING(book,game_id)
 JOIN p2_games p USING(game_id)
 WHERE o.book='fanduel' AND o.market IN ('points','rebounds','assists','pra') AND source IN ('main','milestone','alt')
-  AND o.gone_at IS NULL AND odds>1 AND (o.market<>'points' OR o.last_seen_at=g.main_seen_at)
+  AND o.gone_at IS NULL AND o.suspended_at IS NULL AND odds>1 AND (o.market<>'points' OR o.last_seen_at=g.main_seen_at)
   AND NOT EXISTS (
     SELECT 1 FROM line_odds other
     WHERE other.book=o.book AND other.game_id=o.game_id AND other.player_key=o.player_key
-      AND other.market=o.market AND other.source IN ('main','milestone') AND other.gone_at IS NULL
+      AND other.market=o.market AND other.source IN ('main','milestone') AND other.gone_at IS NULL AND other.suspended_at IS NULL
       AND other.last_seen_at<>o.last_seen_at)
   AND o.last_seen_at<least(p.live_at,s.live_at,greatest(p.starts,p.pre_until),coalesce(g.start_time,s.scheduled))
 GROUP BY o.game_id,o.player_key,o.market,o.last_seen_at
